@@ -189,12 +189,26 @@ namespace InstallerAssistant.AR
 
         public void Detach()
         {
+            TurnTorchOff();
             if (cam != null && cam.isPlaying) cam.Stop();
             tracking = false; tracker.Reset(); frameStates.Clear(); frameOrder.Clear();
             if (root != null) Destroy(root.gameObject);
             root = imageRT = markers = null;
             image = null; notice = null;
         }
+
+        // Null while the AR camera is starting. The webcam path has no torch control.
+        internal bool? TorchAvailable => ar == null ? false : ar.TorchAvailable;
+        internal bool TorchOn => ar != null && ar.TorchOn;
+        internal void ToggleTorch() => ar?.ToggleTorch();
+        internal void TurnTorchOff() => ar?.TurnTorchOff();
+
+        void OnApplicationPause(bool paused)
+        {
+            if (paused) TurnTorchOff();
+        }
+
+        void OnDisable() => TurnTorchOff();
 
         public void ShowEnd(CableEnd end) { anchors.Clear(); if (ar != null) ar.Clear(); }
 
@@ -224,6 +238,8 @@ namespace InstallerAssistant.AR
         }
 
         public void ClearAnchors() { anchors.Clear(); if (ar != null) ar.Clear(); }
+
+        internal ArRig LiveRig => ar;
 
         public bool TryGetPosition(string key, out Vector2 position)
         {

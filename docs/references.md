@@ -118,3 +118,16 @@ Every reference cited in `docs/design-rationale.md`, `docs/work-split-plan.md`, 
 | Martin, R. C. (2017). *Clean Architecture*. Prentice Hall. | The dependency rule: the domain knows nothing about Unity, AR or AI. | standard |
 | Gamma, E., Helm, R., Johnson, R., & Vlissides, J. (1994). *Design Patterns*. Addison-Wesley. | Strategy pattern: Wizard-of-Oz or live implementation behind each contract. | standard |
 | Ries, E. (2011). *The Lean Startup*. Crown Business. | Minimum viable product. | standard |
+
+## Overleaf report references
+
+These entries were added from the 2026-11-21 Overleaf export. Publication details and the uses below were checked on 2026-11-21.
+
+| Reference | What we use it for | Check |
+| --- | --- | --- |
+| Polvi, J., Taketomi, T., Moteki, A., Yoshitake, T., Fukuoka, T., Yamamoto, G., Sandor, C., & Kato, H. (2018). Handheld guides in inspection tasks: Augmented reality versus picture. *IEEE Transactions on Visualization and Computer Graphics*, 24(7), 2118–2128. [DOI](https://doi.org/10.1109/TVCG.2017.2709746) | The comparison of registered AR annotations with static pictures motivates putting inspection feedback next to the physical target. | [Paper](https://xr-lab.org/publication/polvi-vcg-17/polvi-vcg-17.pdf) |
+| Zhao, A. Y., Gunturu, A., Do, E. Y.-L., & Suzuki, R. (2025). Guided Reality: Generating visually-enriched AR task guidance with LLMs and vision models. *Proc. UIST 2025*, Art. 146, 15 pages. [DOI](https://doi.org/10.1145/3746059.3747784) | Informs the separation of scene interpretation from how feedback is shown. | [Authors' project page](https://ryosuzuki.org/guided-reality/) |
+| Chen, J., Zhu, M., & Li, B. (2025). EVER: Edge-assisted auto-verification for mobile MR-aided operation. *Proc. IEEE ISMAR 2025*, 1440–1449. [DOI](https://doi.org/10.1109/ISMAR67309.2025.00148) | Comparing an expected state with observations motivates the two-end verification design. The report cites the [arXiv version](https://arxiv.org/abs/2510.18224). | [Preprint and publication record](https://arxiv.org/abs/2510.18224) |
+| Chen, T. Y.-H., Ravindranath, L., Deng, S., Bahl, P., & Balakrishnan, H. (2015). Glimpse: Continuous, real-time object recognition on mobile devices. *Proc. ACM SenSys 2015*, 155–168. [DOI](https://doi.org/10.1145/2809695.2809711) | Delayed server recognition and local tracking motivate associating each result with its capture frame. | [Microsoft Research](https://www.microsoft.com/en-us/research/publication/glimpse-continuous-real-time-object-recognition-mobile-devices/) |
+| Liu, L., Li, H., & Gruteser, M. (2019). Edge assisted real-time object detection for mobile augmented reality. *Proc. ACM MobiCom 2019*, Art. 25, 16 pages. [DOI](https://doi.org/10.1145/3300061.3300116) | The separation of offloaded detection from rendering and the use of local tracking inform the mobile AR architecture. | [Authors' paper](https://www.winlab.rutgers.edu/~gruteser/papers/mobicom19_augmented_reality.pdf) |
+| Google. Use ARCore as input for machine learning models. [ARCore developer documentation](https://developers.google.com/ar/develop/java/machine-learning). | Documents the default 640 × 480 CPU image and the optional higher-resolution CPU stream used for image analysis. | Google for Developers |

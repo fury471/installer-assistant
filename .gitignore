@@ -78,6 +78,7 @@ ml/runs/
 ml/models/*
 # the pin readers are small (2-3 MB): shared through Git so the whole team runs the same model
 !ml/models/pins.joblib
+!ml/models/reader_presence.joblib
 *.pt
 
 # ---- Operating system files -------------------------------------------

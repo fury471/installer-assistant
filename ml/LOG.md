@@ -563,3 +563,19 @@ Unity Profiler):
 
 **Not measured here:** frame time in the Editor and on the phone. Window > Analysis > Profiler, CPU module, sort by
 "Time ms" and by "GC Alloc": `ArCameraView.Tick`, `InstallerApp.Update`, `PerceptionClient` should be small now.
+
+
+## 2026-11-16 - v3 Reader empty-slot presence correction
+
+- Preserve v2 / commit 30f25fa. No Unity, AR, localization templates, shared pins.joblib, controller or colour-model changes.
+- Fixed appearance selection is independent of terminal localization: compare the RGB/Lab appearance of the opaque housing at the existing location. The three additional empty references (live frames 338/351/412) do not enter locate.py or move any returned coordinate.
+- Presence-only candidate using differences still failed on changed PCB/plastic backgrounds. Added the Reader's own line/edge appearance to its binary presence features and fitted a Reader-only ExtraTrees model, with the same feature function in training/inference. The original colour forest and its references remain unchanged.
+- Model is ml/models/reader_presence.joblib; legacy shared model SHA256 remains f6d4ce6daaed633994edd403fa0403f13b32a8a670f19e876211005305d535cd.
+- Three reference frames and 16 live fitting frames are separate from 34 held-out live frames. Training also uses existing session1 Reader patches and session3. Six shifted/rotated copies are applied only to fitting windows. No controller data is fitted or replaced.
+- Actual full-pipeline replay: held-out 136 pin readings, empty false positives 32 -> 1, missed wires 10 -> 0, all-class correct 87 -> 128. Seven existing colour errors remain outside scope; the remaining empty false positive is frame366/A, confidence 0.199, requiring confirmation.
+- The earlier session3 24-photo regression: 95/96 -> 96/96, all black wires retained. Earlier session1 readable frames have no newly incorrect readings. These are development/regression results from existing images, not a fresh-phone or independent-day accuracy estimate.
+- 77 full-reader replays retain exactly the v2 coordinates (maximum difference 0 pixels); two controller photos / eight modules return identical item dictionaries, including confidences and coordinates.
+- 55 Python tests pass. Disabling only the new presence layer makes both new empty-reader fixture assertions fail, while the two real-wired fixtures still pass.
+- Reproduce: python -m ml.eval.prepare_reader_presence, then python -m ml.eval.train_reader_presence. The candidate and source SHA/label/split manifest are written to data/reader-v3; the trainer does not replace the active model. Source image inputs are retained in the pre-push v2 full backup.
+- Evidence: data/reader-v3/{summary.json,end-to-end.json,session1-replay.json,manifest.json,pytest.log,mutation.log,replay-comparison.png,reference-ports.png}.
+- Matching APK is byte-identical to v2 because Unity is unchanged. No phone installation or physical scanning performed; user will connect the phone later.

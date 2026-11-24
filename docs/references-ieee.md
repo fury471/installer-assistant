@@ -216,3 +216,21 @@ Only details that were checked are given; where a page range or DOI could not be
 
 [71] G. Klein and D. Murray, "Parallel tracking and mapping for small AR workspaces," in *Proc. IEEE and ACM Int. Symp. Mixed and Augmented Reality (ISMAR)*, 2007, pp. 225–234, doi: 10.1109/ISMAR.2007.4538852.  
 <sub>key `klein2007`</sub>
+
+[72] J. Polvi, T. Taketomi, A. Moteki, T. Yoshitake, T. Fukuoka, G. Yamamoto, C. Sandor, and H. Kato, "Handheld guides in inspection tasks: Augmented reality versus picture," *IEEE Transactions on Visualization and Computer Graphics*, vol. 24, no. 7, pp. 2118–2128, 2018, doi: 10.1109/TVCG.2017.2709746.<br>
+<sub>key `polvi2018inspection`</sub>
+
+[73] A. Y. Zhao, A. Gunturu, E. Y.-L. Do, and R. Suzuki, "Guided Reality: Generating visually-enriched AR task guidance with LLMs and vision models," in *Proc. 38th Annu. ACM Symp. User Interface Software and Technology (UIST)*, 2025, Art. no. 146, 15 pp., doi: 10.1145/3746059.3747784.<br>
+<sub>key `zhao2025guided`</sub>
+
+[74] J. Chen, M. Zhu, and B. Li, "EVER: Edge-assisted auto-verification for mobile MR-aided operation," in *Proc. IEEE Int. Symp. Mixed and Augmented Reality (ISMAR)*, 2025, pp. 1440–1449, doi: 10.1109/ISMAR67309.2025.00148. Preprint: arXiv:2510.18224.<br>
+<sub>key `chen2025ever`</sub>
+
+[75] T. Y.-H. Chen, L. Ravindranath, S. Deng, P. Bahl, and H. Balakrishnan, "Glimpse: Continuous, real-time object recognition on mobile devices," in *Proc. 13th ACM Conf. Embedded Networked Sensor Systems (SenSys)*, 2015, pp. 155–168, doi: 10.1145/2809695.2809711.<br>
+<sub>key `chen2015glimpse`</sub>
+
+[76] L. Liu, H. Li, and M. Gruteser, "Edge assisted real-time object detection for mobile augmented reality," in *Proc. 25th Annu. Int. Conf. Mobile Computing and Networking (MobiCom)*, 2019, Art. no. 25, 16 pp., doi: 10.1145/3300061.3300116.<br>
+<sub>key `liu2019edge`</sub>
+
+[77] Google, "Use ARCore as input for machine learning models," *ARCore developer documentation*. Accessed: Nov. 21, 2026. [Online]. Available: https://developers.google.com/ar/develop/java/machine-learning<br>
+<sub>key `google_arcore_ml`</sub>

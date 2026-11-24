@@ -8,7 +8,7 @@ using UnityEngine.UI;
 namespace InstallerAssistant.UI
 {
     /// <summary>Icon drawn from simple strokes. Shape carries the meaning; colour only reinforces it.</summary>
-    public enum Icon { None, Check, Cross, Alert, Pencil, ChevronLeft, ChevronRight, Jobs, Reports, Settings, Info, Camera }
+    public enum Icon { None, Check, Cross, Alert, Pencil, ChevronLeft, ChevronRight, Jobs, Reports, Settings, Info, Camera, Flashlight, FlashlightOn }
 
     /// <summary>Typeface roles. One family (Inter): Regular for reading, SemiBold for titles, emphasis and controls.</summary>
     public enum Face { Regular, Semi }
@@ -491,6 +491,20 @@ namespace InstallerAssistant.UI
                     Outline(parent, new Vector2(-0.36f, -0.24f) * size, new Vector2(0.36f, 0.22f) * size, th, c);
                     var lens = Img("Lens", parent, sRing, c, 0);
                     Place(lens.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -0.01f * size), new Vector2(0.30f * size, 0.30f * size));
+                    break;
+                case Icon.Flashlight:
+                case Icon.FlashlightOn:
+                    float stroke = th * 0.8f;
+                    Bar(parent, new Vector2(-0.27f, 0.17f) * size, new Vector2(0.27f, 0.17f) * size, stroke, c);
+                    Bar(parent, new Vector2(-0.27f, 0.17f) * size, new Vector2(-0.13f, -0.03f) * size, stroke, c);
+                    Bar(parent, new Vector2(0.27f, 0.17f) * size, new Vector2(0.13f, -0.03f) * size, stroke, c);
+                    Outline(parent, new Vector2(-0.13f, -0.40f) * size, new Vector2(0.13f, -0.03f) * size, stroke, c);
+                    if (icon == Icon.FlashlightOn)
+                    {
+                        Bar(parent, new Vector2(-0.22f, 0.33f) * size, new Vector2(-0.32f, 0.45f) * size, stroke, c);
+                        Bar(parent, new Vector2(0f, 0.35f) * size, new Vector2(0f, 0.50f) * size, stroke, c);
+                        Bar(parent, new Vector2(0.22f, 0.33f) * size, new Vector2(0.32f, 0.45f) * size, stroke, c);
+                    }
                     break;
             }
         }

@@ -60,6 +60,10 @@ namespace InstallerAssistant.App
         Image instructionDot;
         CanvasGroup instructionGroup, sheetGroup, snapshotGroup, flashGroup;
         RectTransform sheet, sheetContent, sheetButtons, snapshot, snapshotHighlight;
+        const float TorchDiameter = 112f;
+        Button torchButton;
+        float nextTorchRefresh;
+        bool torchSuspended;
 
         void ClearCheckViews()
         {
@@ -69,6 +73,7 @@ namespace InstallerAssistant.App
             camRoot = markersRT = scanLine = qrBox = missingGuide = null;
             zoneFrom = zoneTo = null; zoneShown = false;
             sheet = sheetContent = sheetButtons = snapshot = snapshotHighlight = null;
+            torchButton = null;
             qrCaption = null;
             modalOpen = false; snapshotExpanded = false; labelBoxOn = false;
             if (canvasBackground != null) canvasBackground.enabled = true;
@@ -170,6 +175,7 @@ namespace InstallerAssistant.App
                 }
             }
             if (checkAborted) yield break;
+            SuspendTorch();
 
             float secs = Time.unscaledTime - startTime;
             current.State = CableState.Verified;
@@ -202,6 +208,8 @@ namespace InstallerAssistant.App
         /// </summary>
         IEnumerator Arrive(CableEnd expected, CableLabel pairWith, string step, string why, Action<CableEnd> done)
         {
+            torchSuspended = false;
+            RefreshTorchButton();
             readColours = null; readConfidence = null; readEdited = null;   // a new end: nothing read here yet
             zone = null; zoneDismissed = false; zoneShown = false;
             bundle = null; bundleDismissed = false;
@@ -411,6 +419,7 @@ namespace InstallerAssistant.App
             log.Add(end == CableEnd.Device ? "reader_saved" : "controller_saved",
                 "colours=" + string.Join(" ", Array.ConvertAll(readColours, WireColours.Name)) + "; edited=" + edits);
             MarkOneEnd(current, end, now);
+            SuspendTorch();
             yield return Shutter();
             Toast(EndTitle(end) + " saved");
             yield return Wait(0.6f);
@@ -628,6 +637,7 @@ namespace InstallerAssistant.App
             float last = Time.unscaledTime;
             float knownWait = Mathf.Max(1f, alignEverySeconds), missingWait = 1f;
             int spacedFor = anchorEpoch;
+            int recoveryVersion = 0;
             while (true)
             {
                 yield return new WaitForSecondsRealtime(0.4f);
@@ -638,16 +648,34 @@ namespace InstallerAssistant.App
                     if (m.State != Mark.Hidden) { wanted = true; if (!m.Known) missing = true; }
                 if (!wanted) continue;
                 if (spacedFor != anchorEpoch) { spacedFor = anchorEpoch; knownWait = Mathf.Max(1f, alignEverySeconds); missingWait = 1f; }
-                if (Time.unscaledTime - last < (missing ? missingWait : knownWait)) continue;
+                var rig = (view as ArCameraView)?.LiveRig;
+                bool recovering = rig != null && rig.PinsNeedConfirmation;
+                int visibilityVersion = rig?.PinVisibilityVersion ?? 0;
+                bool returned = false;
+                if (recovering)
+                {
+                    if (!rig.CanCheckPins) continue;
+                    if (visibilityVersion != recoveryVersion)
+                    {
+                        recoveryVersion = visibilityVersion;
+                        missingWait = 1f;
+                        returned = rig.PinsInView;
+                    }
+                }
+                if (!returned && Time.unscaledTime - last < (missing || recovering ? missingWait : knownWait)) continue;
                 var end = marksEnd;
                 int epoch = anchorEpoch;
-                var frame = view.Latest;
-                if (!LiveFrame(frame)) continue;
+                CameraFrame frame = null;
+                if (recovering) yield return SharpFrame(f => frame = f);
+                else frame = view.Latest;
+                if (!LiveFrame(frame) || epoch != anchorEpoch || end != marksEnd || camRoot == null ||
+                    !waitingForInstaller || modalOpen || (rig != null && visibilityVersion != rig.PinVisibilityVersion)) continue;
                 last = Time.unscaledTime;
                 ImagePoint[] where = null;
+                ControllerReading controllerRead = null;
                 bool done = false;
                 var request = StartCoroutine(end == CableEnd.Controller
-                    ? wires.ReadControllerEnd(rule, cable, frame, r => { where = r != null ? r.Positions : null; done = true; })
+                    ? wires.ReadControllerEnd(rule, cable, frame, r => { controllerRead = r; where = r?.Positions; done = true; })
                     : wires.ReadDeviceEnd(rule, cable, frame, r => { where = r != null ? r.Positions : null; done = true; }));
                 float giveUp = Time.unscaledTime + 8f;
                 while (!done && Time.unscaledTime < giveUp && epoch == anchorEpoch && end == marksEnd &&
@@ -656,12 +684,21 @@ namespace InstallerAssistant.App
                 if (!done || where == null || epoch != anchorEpoch || end != marksEnd || camRoot == null ||
                     !waitingForInstaller || modalOpen) continue;
                 bool any = false;
-                for (int i = 0; i < marks.Count && i < where.Length; i++)
-                    if (where[i].Valid) { view.Anchor(CameraKeys.Of(end, i), where[i], frame); any = true; }
+                recovering = rig != null && rig.PinsNeedConfirmation;
+                if (recovering)
+                {
+                    any = rig.CanCheckPins && rig.ObserveRecoveryPins(end, where, frame);
+                    if (any && !rig.PinsNeedConfirmation && zoneShown && controllerRead != null)
+                        ShowZone(controllerRead, frame, controllerRead.OtherModules);
+                }
+                else
+                    for (int i = 0; i < marks.Count && i < where.Length; i++)
+                        if (where[i].Valid) { view.Anchor(CameraKeys.Of(end, i), where[i], frame); any = true; }
                 // space the next read: further apart each time the marks are confirmed or nothing is found
-                if (any && !missing) knownWait = Mathf.Min(knownWait * 2f, Mathf.Max(alignEverySeconds, alignMaxSeconds));
+                if (any && recovering) missingWait = 1f;
+                else if (any && !missing) knownWait = Mathf.Min(knownWait * 2f, Mathf.Max(alignEverySeconds, alignMaxSeconds));
                 else if (any) { missingWait = 1f; knownWait = Mathf.Max(1f, alignEverySeconds); }
-                else missingWait = Mathf.Min(missingWait * 2f, 8f);
+                else missingWait = Mathf.Min(missingWait * 2f, recovering && rig.PinsInView ? 2f : 8f);
                 last = Time.unscaledTime;                 // counted from the answer, so a slow read is not followed at once
             }
         }
@@ -776,6 +813,7 @@ namespace InstallerAssistant.App
         /// <param name="toFix">True when the installer goes back to the controller to fix what the check found.</param>
         IEnumerator WalkScreen(CableEnd to, bool toFix)
         {
+            SuspendTorch();
             var o = UiKit.Rect("Walk", screen);
             Stretch(o);
             var bg = Img("Bg", o, null, Page, 0);
@@ -1533,6 +1571,20 @@ namespace InstallerAssistant.App
             Place((RectTransform)close.transform.parent, new Vector2(0, 1), new Vector2(Gutter + 56, -96), new Vector2(112, 112));
             var help = RoundButton(safe, Icon.Info, () => Toast(HelpText()));
             Place((RectTransform)help.transform.parent, new Vector2(1, 1), new Vector2(-Gutter - 56, -96), new Vector2(112, 112));
+            var torch = RoundButton(safe, Icon.Flashlight, () => (view as ArCameraView)?.ToggleTorch(), TorchDiameter);
+            var torchControl = (RectTransform)torch.transform.parent;
+            torchControl.name = "Flashlight";
+            // Align with Help and keep the upper edge level with the compact reference card.
+            Place(torchControl, new Vector2(1, 1), new Vector2(-Gutter - 56, -320 - TorchDiameter / 2),
+                new Vector2(TorchDiameter, TorchDiameter));
+            var torchHitArea = Img("Hit area", torch.rectTransform, null, Color.clear, 0);
+            float hitPadding = (TouchTarget - TorchDiameter) / 2;
+            Stretch(torchHitArea.rectTransform, -hitPadding, -hitPadding, -hitPadding, -hitPadding);
+            torchHitArea.raycastTarget = true;
+            torchButton = torch.GetComponent<Button>();
+            nextTorchRefresh = 0;
+            torchSuspended = false;
+            RefreshTorchButton();
             var tpHolder = UiKit.Rect("TitlePill", safe);
             Place(tpHolder, new Vector2(0.5f, 1), new Vector2(0, -96), new Vector2(560, 112));
             Shadow(tpHolder, 18, 0.18f, 6);   // shadow first, so the pill draws over it
@@ -1886,12 +1938,12 @@ namespace InstallerAssistant.App
         /// Anchors the zone hints on the modules themselves: "Reader 2 · 4 wires" where the cable seems to be,
         /// "Reader 1 · move here" where its label says it goes.
         /// </summary>
-        void ShowZone(ControllerReading rd, CameraFrame frame)
+        void ShowZone(ControllerReading rd, CameraFrame frame, IEnumerable<ModuleReading> observedModules = null)
         {
             zoneShown = false;
             if (zone == null || zone.Status != ZoneStatus.Elsewhere || zoneFrom == null) return;
             if (zone.Found != null)
-                foreach (var m in zone.Candidates)
+                foreach (var m in observedModules ?? zone.Candidates)
                     if (m.Module == zone.Found && m.Centre.Valid) view.Anchor(CameraKeys.Module(m.Module.Id), m.Centre, frame);
             var here = ModuleReading.Mean(rd.Positions);
             if (here.Valid) view.Anchor(CameraKeys.Module(zone.Expected.Id), here, frame);
@@ -2089,11 +2141,43 @@ namespace InstallerAssistant.App
             return list.Count > 0 ? list.ToArray() : pins;
         }
 
+        void SuspendTorch()
+        {
+            torchSuspended = true;
+            (view as ArCameraView)?.TurnTorchOff();
+            RefreshTorchButton();
+        }
+
+        void RefreshTorchButton()
+        {
+            if (torchButton == null) return;
+            var cameraView = view as ArCameraView;
+            bool? available = torchSuspended || cameraView == null ? false : cameraView.TorchAvailable;
+            RenderTorchButton(available, available == true && cameraView.TorchOn);
+        }
+
+        void RenderTorchButton(bool? available, bool on)
+        {
+            var face = torchButton.image;
+            face.transform.parent.gameObject.SetActive(available != false && !snapshotExpanded);
+            torchButton.interactable = available == true;
+            var colour = on ? AccentSoft : Surface;
+            if (face.color == colour) return;
+            face.color = colour;
+            DrawIcon((RectTransform)face.transform.Find("Icon"), on ? Icon.FlashlightOn : Icon.Flashlight,
+                TorchDiameter * 0.42f, on ? Accent : Ink);
+        }
+
         void UpdateCheck()
         {
             if (camRoot == null || view == null) return;
             view.Tick();
             float t = Time.unscaledTime;
+            if (torchButton != null && t >= nextTorchRefresh)
+            {
+                RefreshTorchButton();
+                nextTorchRefresh = t + 0.15f;
+            }
             float inv = view.MarkerScale;
 
             // every marker sits where the view says its terminal is now; unknown or out of view = hidden
@@ -2108,7 +2192,11 @@ namespace InstallerAssistant.App
                 if (m.Root.gameObject.activeSelf != show) m.Root.gameObject.SetActive(show);
                 m.Animate(t, inv);
             }
-            foreach (var a in arrows) a.Update(markersRT, -tagSide, t, inv);
+            foreach (var a in arrows)
+            {
+                if (a.From.Known && a.To.Known) a.Update(markersRT, -tagSide, t, inv);
+                else if (a.Root.gameObject.activeSelf) a.Root.gameObject.SetActive(false);
+            }
             PlaceZonePill(zoneFrom, zone != null && zone.Found != null ? CameraKeys.Module(zone.Found.Id) : null, inv);
             PlaceZonePill(zoneTo, zone != null ? CameraKeys.Module(zone.Expected.Id) : null, inv);
 
