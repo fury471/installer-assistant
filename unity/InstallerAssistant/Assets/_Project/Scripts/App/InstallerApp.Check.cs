@@ -53,7 +53,6 @@ namespace InstallerAssistant.App
         BundleResult bundle;
         bool zoneDismissed, zoneShown, pendingFirstCheck, bundleDismissed, readFailed;
         RectTransform zoneFrom, zoneTo;
-        Coroutine aiProgress;
 
         RectTransform camRoot, markersRT, scanLine, qrBox, missingGuide;
         TextMeshProUGUI titleText, stepLine, instructionText, sheetTitle, sheetSub, qrCaption;
@@ -991,7 +990,6 @@ namespace InstallerAssistant.App
             Sheet(first ? "Checking the wiring" : "Checking again", "Comparing " + rule.Connector.Name + " with what you saved at the " + DeviceWord + ".");
             var readBar = ProgressLine(ReadingWhat());
             var rulesBar = ProgressLine("Comparing with the " + DeviceWord + " end");
-            var aiBar = useSecondOpinion ? ProgressLine("AI second opinion") : null;
             Instruction("Hold steady", Accent);
             if (first || results == null || IsWizardOfOz)
                 foreach (var m in marks) m.Set(record.ExpectedOnPin(m.Id) != WireColours.None ? Mark.Reading : Mark.Hidden, -1, null);
@@ -1002,17 +1000,10 @@ namespace InstallerAssistant.App
             scanLine.gameObject.SetActive(true);
             yield return SharpFrame(f => frame = f);
             StartCoroutine(wires.ReadControllerEnd(rule, cable, frame, r => rd = r));
-            if (useSecondOpinion)
-            {
-                // layer 3 runs in parallel and independently: it never sees layer 1's reading
-                StartCoroutine(secondOpinion.Compare(record, current.DeviceFrame, frame, o => ops = o));
-                aiProgress = StartCoroutine(ProgressUntil(aiBar, () => ops != null, 2.8f));
-            }
             yield return ProgressUntil(readBar, () => rd != null, 2.2f);
             scanLine.gameObject.SetActive(false);
             if (!HasReading(rd.Confidence))
             {
-                if (aiProgress != null) StopCoroutine(aiProgress);
                 readFailed = true;
                 yield break;
             }
@@ -1022,7 +1013,6 @@ namespace InstallerAssistant.App
             LogZone();
             if (ZoneOpen())
             {
-                if (aiProgress != null) StopCoroutine(aiProgress);
                 foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
                 results = null; check = null;
                 pendingFirstCheck = pendingFirstCheck || first;
@@ -1037,7 +1027,6 @@ namespace InstallerAssistant.App
             LogBundle();
             if (BundleOpen())
             {
-                if (aiProgress != null) StopCoroutine(aiProgress);
                 foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
                 MarkForeign(rd.Colours);
                 results = null; check = null;
@@ -1052,9 +1041,17 @@ namespace InstallerAssistant.App
                 new bool[rd.Colours.Length], DateTime.Now);
             records.Save(ctrlRecord);
             check = RuleChecker.Check(record, rd);                               // layer 2: instant and exact
+            bool compareWithAi = useSecondOpinion;
+            if (compareWithAi)
+            {
+                // Wait for reading and routing checks before starting the separate visual comparison.
+                var aiBar = ProgressLine("AI second opinion");
+                StartCoroutine(secondOpinion.Compare(record, current.DeviceFrame, frame, o => ops = o));
+                StartCoroutine(ProgressUntil(aiBar, () => ops != null, 2.8f));
+            }
             yield return ProgressFor(rulesBar, 0.5f);
-            if (useSecondOpinion) { while (ops == null) yield return null; }
-            else ops = RulesOnly();
+            if (compareWithAi) { while (ops == null) yield return null; }
+            if (ops == null || ops.Length == 0) ops = RulesOnly();
 
             results = VerdictCombiner.Evaluate(check, rd, ops, confidenceThreshold);
             foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
@@ -1293,21 +1290,22 @@ namespace InstallerAssistant.App
         {
             Sheet(first ? "Checking the wiring" : "Checking again", "Comparing the " + DeviceWord + " end with the controller end you saved.");
             var rulesBar = ProgressLine("Comparing with the controller end");
-            var aiBar = useSecondOpinion ? ProgressLine("AI second opinion") : null;
+            bool compareWithAi = useSecondOpinion;
+            var aiBar = compareWithAi ? ProgressLine("AI second opinion") : null;
             Instruction("Hold steady", Accent);
             for (int i = 0; i < marks.Count; i++) marks[i].Set(Mark.Reading, record.Colours[i], null);
 
             var rd = ctrlRecord.AsReading();
             Opinion[] ops = null;
-            if (useSecondOpinion)
+            if (compareWithAi)
             {
                 StartCoroutine(secondOpinion.Compare(record, current.DeviceFrame, current.ControllerFrame, o => ops = o));
                 StartCoroutine(ProgressUntil(aiBar, () => ops != null, 2.8f));
             }
             check = RuleChecker.Check(record, rd);
             yield return ProgressFor(rulesBar, 0.6f);
-            if (useSecondOpinion) { while (ops == null) yield return null; }
-            else ops = RulesOnly();
+            if (compareWithAi) { while (ops == null) yield return null; }
+            if (ops == null || ops.Length == 0) ops = RulesOnly();
 
             results = VerdictCombiner.Evaluate(check, rd, ops, confidenceThreshold);
             ApplyReaderVerdicts();

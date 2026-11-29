@@ -149,6 +149,7 @@ namespace InstallerAssistant.App
             svc = Composition.Build(this);
             view = svc.View; labels = svc.Labels; wires = svc.Wires; secondOpinion = svc.SecondOpinion;
             records = svc.Records; op = svc.Operator;
+            useSecondOpinion = IsWizardOfOz;
             style = svc.Style ?? overlay ?? new OverlayStyle();
             Debug.Log("[InstallerAssistant] " + svc.Description);
 
