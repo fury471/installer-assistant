@@ -366,8 +366,8 @@ namespace InstallerAssistant.App
 
         static string When(DateTime t)
         {
-            if (t.Date == DateTime.Now.Date) return "Today, " + t.ToString("HH:mm");
-            return t.ToString("d MMM");
+            if (t.Date == DateTime.Now.Date) return "Today, " + t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return t.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         static void EnsureEventSystem()

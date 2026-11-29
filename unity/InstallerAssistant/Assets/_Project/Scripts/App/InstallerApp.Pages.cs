@@ -48,7 +48,7 @@ namespace InstallerAssistant.App
             var mi = UiKit.Rect("Icon", mark.rectTransform); Stretch(mi);
             DrawIcon(mi, Icon.Check, 38, OnColour);
             Flex(Txt(brand, "Installer Assistant", Small, Ink, Face.Semi));
-            Txt(brand, DateTime.Now.ToString("ddd d MMM"), Caption, Ink3, Face.Regular, TextAlignmentOptions.Right);
+            Txt(brand, DateTime.Now.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture), Caption, Ink3, Face.Regular, TextAlignmentOptions.Right);
             Space(c, 4);
             Txt(c, "Check a cable", DisplaySize, Ink, Face.Semi);
             Txt(c, "Start at either end. The label tells the app which cable it is and what to do next.", Body, Ink2);
@@ -63,7 +63,7 @@ namespace InstallerAssistant.App
                 var c1 = pc;
                 items.Add(new TimelineItem
                 {
-                    Time = c1.SavedAt.ToString("HH:mm"), Title = c1.Title + " · " + EndName(c1, c1.FirstEnd) + " end saved",
+                    Time = c1.SavedAt.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), Title = c1.Title + " · " + EndName(c1, c1.FirstEnd) + " end saved",
                     Line = "Scan the " + EndName(c1, Other(c1.FirstEnd)) + " end to finish the check.", Highlight = true,
                     Chip = p => Chip(p, "1 of 2 ends", WarnSoft, WarnInk), Tap = () => StartCheck(Other(c1.FirstEnd)),
                 });
