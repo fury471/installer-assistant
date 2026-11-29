@@ -22,8 +22,8 @@ import numpy as np
 
 from ..colour import classify_patch, grey_world
 from ..locate import TEMPLATES, Template, locate as find_pins
-from ..patches import pin_patches, reference_patches
-from ..pin_reader import SLACK, PinReader, compare
+from ..patches import pin_patches, reference_patches, rectify
+from ..pin_reader import SLACK, PinReader, ReaderPresence, READER_PRESENCE_MODEL, compare
 from ..schemas import CompareRequest, ModuleItems, ReadItem, ReadRequest
 from ..tracing import trace_items
 
@@ -68,6 +68,7 @@ class ClassicalReader:
         self.sharp_min = {n: float(json.loads((TEMPLATES / (n + ".json")).read_text(encoding="utf-8")).get("sharp_min", 0))
                           for n in self.templates}
         self.pin_reader = PinReader() if PinReader.available() else None
+        self.reader_presence = ReaderPresence() if READER_PRESENCE_MODEL.exists() else None
         if self.pin_reader is None:
             print("No trained wire reader (ml/models/pins.joblib; python -m ml.eval.train_pins): "
                   "using the colour baseline.")
@@ -125,8 +126,11 @@ class ClassicalReader:
         if self.pin_reader is not None and all(p is not None for p in positions):
             tpl = self.templates[device]
             if self._patches is None or self._patches[0] is not image or self._patches[1] != device:
-                windows = pin_patches(tpl, self._last[2], image)
-                self._patches = (image, device, windows, closest_variant(tpl, windows))
+                view = rectify(tpl, self._last[2], image)
+                windows = pin_patches(tpl, self._last[2], image, view=view)
+                presence = (self.reader_presence.predict(view, self._last[2].shifts[module], windows[module])
+                            if device == "A4020E" and self.reader_presence is not None else None)
+                self._patches = (image, device, windows, closest_variant(tpl, windows), presence)
             # Existing model bundles keep their original reference contract. A model trained with housing-view
             # references uses the very same view index recorded by localization and by the patch builder.
             mode = self.pin_reader.info.get("reference_mode", "single")
@@ -134,12 +138,15 @@ class ClassicalReader:
             refs = reference_patches(self._patches[3], SLACK, index)[module]
             reads = self.pin_reader.read(self._patches[2][module], refs,
                                          aligned=mode in ("housing-aligned", "housing-anchored") and device == "A4020E",
-                                         anchored=mode == "housing-anchored" and device == "A4020E")
+                                         anchored=mode == "housing-anchored" and device == "A4020E",
+                                         presence=self._patches[4])
             return [ReadItem(colour=c, confidence=conf, x=x, y=y, found=True)
                     for (c, conf), (x, y) in zip(reads, positions)]
         return self._read_module_baseline(positions, image)
 
     def _read_module_baseline(self, positions, image: np.ndarray) -> List[ReadItem]:
+        if all(p is None for p in positions):                # nothing located: no need to white-balance the frame
+            return [ReadItem() for _ in positions]
         h, w = image.shape[:2]
         balanced = grey_world(image)
         items = []

@@ -19,11 +19,14 @@ namespace InstallerAssistant.AI
         public IEnumerator Compare(CableRecord record, CameraFrame deviceEnd, CameraFrame controllerEnd, Action<Opinion[]> done)
         {
             PerceptionClient.CompareResponse res = null;
+            bool notConfigured = false;
             yield return client.Compare(record.Rule, deviceEnd, controllerEnd, (r, e) =>
             {
                 res = r;
-                if (e != null) Debug.LogWarning("[InstallerAssistant] Second opinion failed: " + e);
+                notConfigured = e == "second_opinion_not_configured";
+                if (e != null && !notConfigured) Debug.LogWarning("[InstallerAssistant] Second opinion failed: " + e);
             });
+            if (notConfigured) { done(Array.Empty<Opinion>()); yield break; }
             int n = record.Rule.Connector.Count;
             var ops = new Opinion[n];
             for (int i = 0; i < n; i++)

@@ -13,7 +13,8 @@ namespace InstallerAssistant.AI
     /// </summary>
     public interface ISecondOpinion
     {
-        /// <summary>One opinion per pin of the controller block (index = pin - 1). Either frame may be null.</summary>
+        /// <summary>One opinion per pin (index = pin - 1), or an empty array when the service is not configured.
+        /// Either frame may be null.</summary>
         IEnumerator Compare(CableRecord record, CameraFrame deviceEnd, CameraFrame controllerEnd, Action<Opinion[]> done);
     }
 }

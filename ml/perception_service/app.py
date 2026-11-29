@@ -15,7 +15,7 @@ import time
 
 from fastapi import FastAPI
 
-from . import images
+from . import images, second_opinion
 from .frame_log import FrameLog
 from .readers import get_reader
 from .schemas import CompareRequest, CompareResponse, ModuleItems, ReadItem, ReadRequest, ReadResponse
@@ -94,6 +94,9 @@ def sure_or_empty(item: ReadItem) -> ReadItem:
 
 @app.post("/compare", response_model=CompareResponse)
 def compare(req: CompareRequest) -> CompareResponse:
+    if reader.name == "classical-3":
+        from .readers.classical import TRUST_MIN
+        return second_opinion.compare(req, reader.templates, TRUST_MIN)
     try:
         dev = images.decode(req.device_image) if req.device_image.present else None
         ctrl = images.decode(req.controller_image) if req.controller_image.present else None

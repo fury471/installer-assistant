@@ -51,15 +51,18 @@ namespace InstallerAssistant.App
         // zone check: is the cable in the module its label names? bundle check: do the wires belong to the label?
         ZoneResult zone;
         BundleResult bundle;
-        bool zoneDismissed, zoneShown, pendingFirstCheck, bundleDismissed;
+        bool zoneDismissed, zoneShown, pendingFirstCheck, bundleDismissed, readFailed;
         RectTransform zoneFrom, zoneTo;
-        Coroutine aiProgress;
 
         RectTransform camRoot, markersRT, scanLine, qrBox, missingGuide;
         TextMeshProUGUI titleText, stepLine, instructionText, sheetTitle, sheetSub, qrCaption;
         Image instructionDot;
         CanvasGroup instructionGroup, sheetGroup, snapshotGroup, flashGroup;
         RectTransform sheet, sheetContent, sheetButtons, snapshot, snapshotHighlight;
+        const float TorchDiameter = 112f;
+        Button torchButton;
+        float nextTorchRefresh;
+        bool torchSuspended;
 
         void ClearCheckViews()
         {
@@ -69,6 +72,7 @@ namespace InstallerAssistant.App
             camRoot = markersRT = scanLine = qrBox = missingGuide = null;
             zoneFrom = zoneTo = null; zoneShown = false;
             sheet = sheetContent = sheetButtons = snapshot = snapshotHighlight = null;
+            torchButton = null;
             qrCaption = null;
             modalOpen = false; snapshotExpanded = false; labelBoxOn = false;
             if (canvasBackground != null) canvasBackground.enabled = true;
@@ -79,6 +83,7 @@ namespace InstallerAssistant.App
             cable = null; current = null; record = null; ctrlRecord = null;
             check = null; results = null;
             readColours = null; readConfidence = null; readEdited = null;
+            readFailed = false;
             zone = null; zoneDismissed = false; zoneShown = false; pendingFirstCheck = false;
             bundle = null; bundleDismissed = false;
         }
@@ -169,6 +174,7 @@ namespace InstallerAssistant.App
                 }
             }
             if (checkAborted) yield break;
+            SuspendTorch();
 
             float secs = Time.unscaledTime - startTime;
             current.State = CableState.Verified;
@@ -201,6 +207,8 @@ namespace InstallerAssistant.App
         /// </summary>
         IEnumerator Arrive(CableEnd expected, CableLabel pairWith, string step, string why, Action<CableEnd> done)
         {
+            torchSuspended = false;
+            RefreshTorchButton();
             readColours = null; readConfidence = null; readEdited = null;   // a new end: nothing read here yet
             zone = null; zoneDismissed = false; zoneShown = false;
             bundle = null; bundleDismissed = false;
@@ -327,10 +335,7 @@ namespace InstallerAssistant.App
                     end = clicked == "ctrl" ? CableEnd.Controller : CableEnd.Device;
                 }
 
-                cable = label.AtEnd(end);
-                current = CableFor(cable);
-                records.TryGet(cable.Key, out record);
-                records.TryGet(cable.Key, out ctrlRecord);
+                SelectCableForCheck(label.AtEnd(end), pairWith != null);
                 if (qrCaption != null) qrCaption.text = cable.Display;
                 ShowLabelBox(scan, frame);
                 yield return Wait(0.25f);
@@ -341,6 +346,31 @@ namespace InstallerAssistant.App
                 labelBoxOn = false;
                 done(end);
                 yield break;
+            }
+        }
+
+        // A completed pair is evidence for its report, not the first end of a new check.
+        // Pairing within this check keeps only the readings already accepted by this flow.
+        void SelectCableForCheck(CableLabel label, bool pairing)
+        {
+            cable = label;
+            if (pairing) return;
+            current = CableFor(cable);
+            records.TryGet(cable.Key, out record);
+            records.TryGet(cable.Key, out ctrlRecord);
+            if (current.State == CableState.OneEnd)
+            {
+                if (current.FirstEnd == CableEnd.Controller) record = null;
+                else ctrlRecord = null;
+            }
+            else if (current.State == CableState.Verified || (record != null && ctrlRecord != null))
+            {
+                // Keep the old Cable object (and its snapshots) intact for existing reports.
+                records.Forget(cable.Key);
+                cables.Remove(cable.Key);
+                current = CableFor(cable);
+                record = null;
+                ctrlRecord = null;
             }
         }
 
@@ -388,6 +418,7 @@ namespace InstallerAssistant.App
             log.Add(end == CableEnd.Device ? "reader_saved" : "controller_saved",
                 "colours=" + string.Join(" ", Array.ConvertAll(readColours, WireColours.Name)) + "; edited=" + edits);
             MarkOneEnd(current, end, now);
+            SuspendTorch();
             yield return Shutter();
             Toast(EndTitle(end) + " saved");
             yield return Wait(0.6f);
@@ -463,18 +494,33 @@ namespace InstallerAssistant.App
 
         IEnumerator ReadWires(Image bar)
         {
+            readFailed = false;
             var end = atController ? CableEnd.Controller : CableEnd.Device;
-            if (!atController) view.ClearAnchors(); // a failed retry must not keep the previous reader's slot positions
-            foreach (var m in marks) if (m.State != Mark.Edited) m.Set(atController ? Mark.Hidden : Mark.Reading, m.Colour, null);
+            if (readColours == null || IsWizardOfOz)
+            {
+                if (!atController) view.ClearAnchors();
+                foreach (var m in marks) if (m.State != Mark.Edited) m.Set(atController ? Mark.Hidden : Mark.Reading, m.Colour, null);
+            }
             int[] colours = null; float[] conf = null; ImagePoint[] where = null;
             ControllerReading crd = null;
             DeviceEndReading drd = null;
-            var frame = view.Latest;
+            CameraFrame frame = null;
             scanLine.gameObject.SetActive(true);
-            if (atController) StartCoroutine(wires.ReadControllerEnd(rule, cable, frame, r => { crd = r; where = r.Positions; conf = r.Confidence; colours = r.Colours; }));
-            else StartCoroutine(wires.ReadDeviceEnd(rule, cable, frame, r => { drd = r; where = r.Positions; conf = r.Confidence; colours = r.Colours; }));
-            yield return ProgressUntil(bar, () => colours != null, 2.4f);
+            // a live camera: the sharpest frame of a short burst, and when the reader finds nothing in it (the phone
+            // was still moving, the block was half out of view) two more tries before the installer is asked
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                colours = null; conf = null; where = null; crd = null; drd = null;
+                yield return SharpFrame(f => frame = f);
+                if (atController) StartCoroutine(wires.ReadControllerEnd(rule, cable, frame, r => { crd = r; where = r.Positions; conf = r.Confidence; colours = r.Colours; }));
+                else StartCoroutine(wires.ReadDeviceEnd(rule, cable, frame, r => { drd = r; where = r.Positions; conf = r.Confidence; colours = r.Colours; }));
+                yield return ProgressUntil(attempt == 0 ? bar : null, () => colours != null, 2.4f);
+                if (!LiveFrame(frame) || AnyFound(where)) break;
+                log.Add("read_retry", "frame=" + frame.Id + "; attempt=" + (attempt + 1));
+                if (attempt < 2) Instruction("Hold the phone still, 30 to 45 cm from the " + (atController ? "block" : "terminals"), Warn);
+            }
             scanLine.gameObject.SetActive(false);
+            if (!HasReading(conf)) { readFailed = true; yield break; }
 
             int n = marks.Count;
             if (readColours == null || readColours.Length != n)
@@ -502,15 +548,158 @@ namespace InstallerAssistant.App
             if (BundleOpen()) MarkForeign(readColours);
         }
 
+        static bool AnyFound(ImagePoint[] where)
+        {
+            if (where != null) foreach (var p in where) if (p.Valid) return true;
+            return false;
+        }
+
+        static bool HasReading(float[] confidence) { return confidence != null && Array.Exists(confidence, c => c > 0f); }
+
+        /// <summary>A frame of a live camera (pixels the app can measure), not a photo of the Wizard of Oz or a test frame.</summary>
+        static bool LiveFrame(CameraFrame frame)
+        {
+            return frame != null && frame.Format == FramePixels.Rgba32 && frame.Pixels != null;
+        }
+
+        /// <summary>
+        /// The frame to read: with a live camera the sharpest of a short burst (FrameQuality), because the frame of
+        /// the moment the installer tapped is often smeared by the tap itself. Other views (the Wizard of Oz's
+        /// photos) give their frame at once, as before.
+        /// </summary>
+        IEnumerator SharpFrame(Action<CameraFrame> got)
+        {
+            double started = Time.unscaledTimeAsDouble;
+            var best = view.Latest;
+            if (IsWizardOfOz) { got(best); yield break; }
+            // Latest starts an asynchronous conversion; wait for fresh pixels before selecting the burst.
+            while (!LiveFrame(best) || best.Timestamp < started)
+            {
+                if (Time.unscaledTimeAsDouble - started >= 2.5) { got(null); yield break; }
+                yield return null;
+                best = view.Latest;
+            }
+            if (burstFrames <= 1) { got(best); yield break; }
+            double sharpest = FrameQuality.Sharpness(best);
+            float gap = Mathf.Max(0.02f, burstSeconds / Mathf.Max(1, burstFrames - 1));
+            for (int i = 1; i < burstFrames; i++)
+            {
+                yield return new WaitForSecondsRealtime(gap);
+                if (view == null) break;
+                var next = view.Latest;
+                if (!LiveFrame(next)) continue;
+                double sharp = FrameQuality.Sharpness(next);
+                if (sharp > sharpest) { sharpest = sharp; best = next; }
+            }
+            got(best);
+        }
+
         /// <summary>
         /// Tells the camera view where the reader found each terminal (index = terminal for the device end, pin - 1
-        /// for the controller), in the frame it read. The view keeps them on the terminals from then on.
+        /// for the controller), in the frame it read. The view keeps them on the terminals from then on. An
+        /// explicit read starts the marks afresh (a terminal this read did not find is hidden, never left where an
+        /// older read put it); the quiet re-reads of KeepMarksAligned add views to them instead.
         /// </summary>
         void AnchorMarks(CableEnd end, ImagePoint[] where, CameraFrame frame)
         {
+            anchorEpoch++;
+            view.ClearAnchors();
             if (where == null) return;
             for (int i = 0; i < marks.Count && i < where.Length; i++)
                 if (where[i].Valid) view.Anchor(CameraKeys.Of(end, i), where[i], frame);
+        }
+
+        // ------------------------------------------------------------------ keeping the marks on the pins (live AR)
+
+        int anchorEpoch;            // changes with every explicit read: a quiet re-read started before it is dropped
+        bool waitingForInstaller;   // the flow waits for a tap: no explicit read is running, the marks are shown
+        Coroutine alignCo;
+
+        /// <summary>
+        /// While the marks are shown and the installer is looking (not during an explicit read or a dialog), reads
+        /// the same end again every few seconds and hands only the positions to the camera view, so the marks stay on
+        /// the terminals. The AR view triangulates each pin from these views (ArRig, AnchorFusion); the webcam view
+        /// follows the picture between reads and takes each read as the new truth (PlaneTracker). When the view has
+        /// lost the marks (it hides them rather than guess), the next read is retried sooner. Colours, verdicts and the
+        /// session log are not touched. Live cameras only: a photo does not move.
+        ///
+        /// A read is the expensive part (0.5 to 3 s of the service's processor, a full frame encoded and sent), the
+        /// view's own tracking is the cheap part, so reads are spaced out the way detection and tracking are split
+        /// in AR systems (Wagner et al., 2010; Klein and Murray, 2007): often right after a read, when the first
+        /// extra views improve the marks most, then half as often each time they are confirmed (3, 6, 12 s), and
+        /// while the marks are missing 1, 2, 4, 8 s, because a read that finds nothing is usually followed by another
+        /// (14 Nov evening: 86 % of 1002 device-end reads found nothing and the service was busy 66 % of the time).
+        /// A new explicit read starts the spacing again.
+        /// </summary>
+        IEnumerator KeepMarksAligned()
+        {
+            float last = Time.unscaledTime;
+            float knownWait = Mathf.Max(1f, alignEverySeconds), missingWait = 1f;
+            int spacedFor = anchorEpoch;
+            int recoveryVersion = 0;
+            while (true)
+            {
+                yield return new WaitForSecondsRealtime(0.4f);
+                if (!keepMarksAligned || IsWizardOfOz || camRoot == null || view == null || !waitingForInstaller || modalOpen ||
+                    rule == null || cable == null || wires == null) continue;
+                bool missing = false, wanted = false;
+                foreach (var m in marks)
+                    if (m.State != Mark.Hidden) { wanted = true; if (!m.Known) missing = true; }
+                if (!wanted) continue;
+                if (spacedFor != anchorEpoch) { spacedFor = anchorEpoch; knownWait = Mathf.Max(1f, alignEverySeconds); missingWait = 1f; }
+                var rig = (view as ArCameraView)?.LiveRig;
+                bool recovering = rig != null && rig.PinsNeedConfirmation;
+                int visibilityVersion = rig?.PinVisibilityVersion ?? 0;
+                bool returned = false;
+                if (recovering)
+                {
+                    if (!rig.CanCheckPins) continue;
+                    if (visibilityVersion != recoveryVersion)
+                    {
+                        recoveryVersion = visibilityVersion;
+                        missingWait = 1f;
+                        returned = rig.PinsInView;
+                    }
+                }
+                if (!returned && Time.unscaledTime - last < (missing || recovering ? missingWait : knownWait)) continue;
+                var end = marksEnd;
+                int epoch = anchorEpoch;
+                CameraFrame frame = null;
+                if (recovering) yield return SharpFrame(f => frame = f);
+                else frame = view.Latest;
+                if (!LiveFrame(frame) || epoch != anchorEpoch || end != marksEnd || camRoot == null ||
+                    !waitingForInstaller || modalOpen || (rig != null && visibilityVersion != rig.PinVisibilityVersion)) continue;
+                last = Time.unscaledTime;
+                ImagePoint[] where = null;
+                ControllerReading controllerRead = null;
+                bool done = false;
+                var request = StartCoroutine(end == CableEnd.Controller
+                    ? wires.ReadControllerEnd(rule, cable, frame, r => { controllerRead = r; where = r?.Positions; done = true; })
+                    : wires.ReadDeviceEnd(rule, cable, frame, r => { where = r != null ? r.Positions : null; done = true; }));
+                float giveUp = Time.unscaledTime + 8f;
+                while (!done && Time.unscaledTime < giveUp && epoch == anchorEpoch && end == marksEnd &&
+                    camRoot != null && waitingForInstaller && !modalOpen) yield return null;
+                if (!done) StopCoroutine(request); // no overlapping old requests after a stall or end change
+                if (!done || where == null || epoch != anchorEpoch || end != marksEnd || camRoot == null ||
+                    !waitingForInstaller || modalOpen) continue;
+                bool any = false;
+                recovering = rig != null && rig.PinsNeedConfirmation;
+                if (recovering)
+                {
+                    any = rig.CanCheckPins && rig.ObserveRecoveryPins(end, where, frame);
+                    if (any && !rig.PinsNeedConfirmation && zoneShown && controllerRead != null)
+                        ShowZone(controllerRead, frame, controllerRead.OtherModules);
+                }
+                else
+                    for (int i = 0; i < marks.Count && i < where.Length; i++)
+                        if (where[i].Valid) { view.Anchor(CameraKeys.Of(end, i), where[i], frame); any = true; }
+                // space the next read: further apart each time the marks are confirmed or nothing is found
+                if (any && recovering) missingWait = 1f;
+                else if (any && !missing) knownWait = Mathf.Min(knownWait * 2f, Mathf.Max(alignEverySeconds, alignMaxSeconds));
+                else if (any) { missingWait = 1f; knownWait = Mathf.Max(1f, alignEverySeconds); }
+                else missingWait = Mathf.Min(missingWait * 2f, recovering && rig.PinsInView ? 2f : 8f);
+                last = Time.unscaledTime;                 // counted from the answer, so a slow read is not followed at once
+            }
         }
 
         /// <summary>
@@ -575,6 +764,7 @@ namespace InstallerAssistant.App
 
         void WiresSheet(string saveLabel)
         {
+            if (readFailed) { ReadFailureSheet("rescan"); return; }
             var shown = Shown();
             var unsure = shown.FindAll(x => x.State == Mark.Check);
             string here = EndWord(atController ? CableEnd.Controller : CableEnd.Device);
@@ -609,12 +799,20 @@ namespace InstallerAssistant.App
             Instruction(unsure.Count > 0 ? "Tap the amber wire" : "Looks good: save to continue", unsure.Count > 0 ? Warn : Ok);
         }
 
+        void ReadFailureSheet(string retry)
+        {
+            Sheet("Could not read this time", "Hold the phone still with the terminals in view, then try again. Any markers shown are from the previous reading. Saved readings have not changed.");
+            Btn(sheetButtons, "Read again", ButtonKind.Primary, () => clicked = retry);
+            Instruction("Reading not updated", Warn);
+        }
+
         // ================================================================== walk to the other end
 
         /// <param name="to">The end to walk to.</param>
         /// <param name="toFix">True when the installer goes back to the controller to fix what the check found.</param>
         IEnumerator WalkScreen(CableEnd to, bool toFix)
         {
+            SuspendTorch();
             var o = UiKit.Rect("Walk", screen);
             Stretch(o);
             var bg = Img("Bg", o, null, Page, 0);
@@ -733,8 +931,9 @@ namespace InstallerAssistant.App
             var bar = ProgressLine(ReadingWhat());
             Instruction("Hold steady", Accent);
             ControllerReading rd = null;
-            var frame = view.Latest;
+            CameraFrame frame = null;
             scanLine.gameObject.SetActive(true);
+            yield return SharpFrame(f => frame = f);
             StartCoroutine(wires.ReadControllerEnd(rule, cable, frame, r => rd = r));
             yield return ProgressUntil(bar, () => rd != null, 2.2f);
             scanLine.gameObject.SetActive(false);
@@ -772,7 +971,7 @@ namespace InstallerAssistant.App
                 if (clicked == "recheck")
                 {
                     if (op != null) op.Rewired(record);   // Wizard of Oz: the bench now shows the fixed wiring
-                    view.ShowEnd(CableEnd.Controller);
+                    if (IsWizardOfOz) view.ShowEnd(CableEnd.Controller);
                     log.Add("recheck");
                     yield return RunCheck(false);
                     continue;
@@ -783,6 +982,7 @@ namespace InstallerAssistant.App
 
         IEnumerator RunCheck(bool first)
         {
+            readFailed = false;
             foreach (var a in arrows) a.Destroy();
             arrows.Clear();
             HighlightSnapshot(-1);
@@ -790,30 +990,29 @@ namespace InstallerAssistant.App
             Sheet(first ? "Checking the wiring" : "Checking again", "Comparing " + rule.Connector.Name + " with what you saved at the " + DeviceWord + ".");
             var readBar = ProgressLine(ReadingWhat());
             var rulesBar = ProgressLine("Comparing with the " + DeviceWord + " end");
-            var aiBar = useSecondOpinion ? ProgressLine("AI second opinion") : null;
             Instruction("Hold steady", Accent);
-            foreach (var m in marks) m.Set(record.ExpectedOnPin(m.Id) != WireColours.None ? Mark.Reading : Mark.Hidden, -1, null);
+            if (first || results == null || IsWizardOfOz)
+                foreach (var m in marks) m.Set(record.ExpectedOnPin(m.Id) != WireColours.None ? Mark.Reading : Mark.Hidden, -1, null);
 
             ControllerReading rd = null;
             Opinion[] ops = null;
-            var frame = view.Latest;
+            CameraFrame frame = null;
             scanLine.gameObject.SetActive(true);
+            yield return SharpFrame(f => frame = f);
             StartCoroutine(wires.ReadControllerEnd(rule, cable, frame, r => rd = r));
-            if (useSecondOpinion)
-            {
-                // layer 3 runs in parallel and independently: it never sees layer 1's reading
-                StartCoroutine(secondOpinion.Compare(record, current.DeviceFrame, frame, o => ops = o));
-                aiProgress = StartCoroutine(ProgressUntil(aiBar, () => ops != null, 2.8f));
-            }
             yield return ProgressUntil(readBar, () => rd != null, 2.2f);
             scanLine.gameObject.SetActive(false);
+            if (!HasReading(rd.Confidence))
+            {
+                readFailed = true;
+                yield break;
+            }
 
             // the zone check first: is the cable in the module its label names? If not, pins mean nothing yet
             zone = ZoneCheck.Check(rule, rd, record, ClaimedByOthers());
             LogZone();
             if (ZoneOpen())
             {
-                if (aiProgress != null) StopCoroutine(aiProgress);
                 foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
                 results = null; check = null;
                 pendingFirstCheck = pendingFirstCheck || first;
@@ -828,7 +1027,6 @@ namespace InstallerAssistant.App
             LogBundle();
             if (BundleOpen())
             {
-                if (aiProgress != null) StopCoroutine(aiProgress);
                 foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
                 MarkForeign(rd.Colours);
                 results = null; check = null;
@@ -843,9 +1041,17 @@ namespace InstallerAssistant.App
                 new bool[rd.Colours.Length], DateTime.Now);
             records.Save(ctrlRecord);
             check = RuleChecker.Check(record, rd);                               // layer 2: instant and exact
+            bool compareWithAi = useSecondOpinion;
+            if (compareWithAi)
+            {
+                // Wait for reading and routing checks before starting the separate visual comparison.
+                var aiBar = ProgressLine("AI second opinion");
+                StartCoroutine(secondOpinion.Compare(record, current.DeviceFrame, frame, o => ops = o));
+                StartCoroutine(ProgressUntil(aiBar, () => ops != null, 2.8f));
+            }
             yield return ProgressFor(rulesBar, 0.5f);
-            if (useSecondOpinion) { while (ops == null) yield return null; }
-            else ops = RulesOnly();
+            if (compareWithAi) { while (ops == null) yield return null; }
+            if (ops == null || ops.Length == 0) ops = RulesOnly();
 
             results = VerdictCombiner.Evaluate(check, rd, ops, confidenceThreshold);
             foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
@@ -945,6 +1151,7 @@ namespace InstallerAssistant.App
 
         void ControllerResultsSheet()
         {
+            if (readFailed) { ReadFailureSheet("recheck"); return; }
             if (ZoneOpen()) { ZoneSheet(true); return; }
             if (BundleOpen()) { BundleSheet(true); return; }
             int wrong = Count(Verdict.Wrong), amber = Count(Verdict.Check);
@@ -1052,7 +1259,7 @@ namespace InstallerAssistant.App
                 {
                     bool rewired = clicked == "recheck_here";
                     if (rewired && op != null) op.RewiredAtDevice(); // a plain retry must not fix the Wizard-of-Oz bench
-                    view.ShowEnd(CableEnd.Device);
+                    if (IsWizardOfOz) view.ShowEnd(CableEnd.Device);
                     log.Add(rewired ? "recheck_at_reader" : "reread_at_reader");
                     yield return RecheckReader(rewired);
                     continue;
@@ -1067,8 +1274,7 @@ namespace InstallerAssistant.App
             foreach (var a in arrows) a.Destroy();
             arrows.Clear();
             HighlightSnapshot(-1);
-            readColours = null; readConfidence = null; readEdited = null;   // a new reading of re-wired terminals
-            foreach (var m in marks) m.Set(Mark.Hidden, -1, null);
+            Array.Clear(readEdited, 0, readEdited.Length); // successful rereads replace previous manual edits
             yield return ConfirmWires("Check again");
             record = new CableRecord(cable.AtEnd(CableEnd.Device), rule, (int[])readColours.Clone(), (bool[])readEdited.Clone(), DateTime.Now);
             records.Save(record);
@@ -1084,21 +1290,22 @@ namespace InstallerAssistant.App
         {
             Sheet(first ? "Checking the wiring" : "Checking again", "Comparing the " + DeviceWord + " end with the controller end you saved.");
             var rulesBar = ProgressLine("Comparing with the controller end");
-            var aiBar = useSecondOpinion ? ProgressLine("AI second opinion") : null;
+            bool compareWithAi = useSecondOpinion;
+            var aiBar = compareWithAi ? ProgressLine("AI second opinion") : null;
             Instruction("Hold steady", Accent);
             for (int i = 0; i < marks.Count; i++) marks[i].Set(Mark.Reading, record.Colours[i], null);
 
             var rd = ctrlRecord.AsReading();
             Opinion[] ops = null;
-            if (useSecondOpinion)
+            if (compareWithAi)
             {
                 StartCoroutine(secondOpinion.Compare(record, current.DeviceFrame, current.ControllerFrame, o => ops = o));
                 StartCoroutine(ProgressUntil(aiBar, () => ops != null, 2.8f));
             }
             check = RuleChecker.Check(record, rd);
             yield return ProgressFor(rulesBar, 0.6f);
-            if (useSecondOpinion) { while (ops == null) yield return null; }
-            else ops = RulesOnly();
+            if (compareWithAi) { while (ops == null) yield return null; }
+            if (ops == null || ops.Length == 0) ops = RulesOnly();
 
             results = VerdictCombiner.Evaluate(check, rd, ops, confidenceThreshold);
             ApplyReaderVerdicts();
@@ -1333,6 +1540,9 @@ namespace InstallerAssistant.App
 
             // the camera view (a photo in the Wizard of Oz, the AR camera live) and the layer anchored on it
             markersRT = view.Attach(camRoot);
+            waitingForInstaller = false;
+            if (alignCo != null) StopCoroutine(alignCo);
+            alignCo = StartCoroutine(KeepMarksAligned());
             if (view.SeeThrough) canvasBackground.enabled = false;   // the AR camera is drawn behind the UI
 
             var top = Img("TopShade", camRoot, sFadeDown, Hex("#000000", 0.35f), 0);
@@ -1359,6 +1569,20 @@ namespace InstallerAssistant.App
             Place((RectTransform)close.transform.parent, new Vector2(0, 1), new Vector2(Gutter + 56, -96), new Vector2(112, 112));
             var help = RoundButton(safe, Icon.Info, () => Toast(HelpText()));
             Place((RectTransform)help.transform.parent, new Vector2(1, 1), new Vector2(-Gutter - 56, -96), new Vector2(112, 112));
+            var torch = RoundButton(safe, Icon.Flashlight, () => (view as ArCameraView)?.ToggleTorch(), TorchDiameter);
+            var torchControl = (RectTransform)torch.transform.parent;
+            torchControl.name = "Flashlight";
+            // Align with Help and keep the upper edge level with the compact reference card.
+            Place(torchControl, new Vector2(1, 1), new Vector2(-Gutter - 56, -320 - TorchDiameter / 2),
+                new Vector2(TorchDiameter, TorchDiameter));
+            var torchHitArea = Img("Hit area", torch.rectTransform, null, Color.clear, 0);
+            float hitPadding = (TouchTarget - TorchDiameter) / 2;
+            Stretch(torchHitArea.rectTransform, -hitPadding, -hitPadding, -hitPadding, -hitPadding);
+            torchHitArea.raycastTarget = true;
+            torchButton = torch.GetComponent<Button>();
+            nextTorchRefresh = 0;
+            torchSuspended = false;
+            RefreshTorchButton();
             var tpHolder = UiKit.Rect("TitlePill", safe);
             Place(tpHolder, new Vector2(0.5f, 1), new Vector2(0, -96), new Vector2(560, 112));
             Shadow(tpHolder, 18, 0.18f, 6);   // shadow first, so the pill draws over it
@@ -1446,7 +1670,7 @@ namespace InstallerAssistant.App
             Clear(sheetContent);
             Clear(sheetButtons);
             if (first) StartCoroutine(SlideUp(sheet, sheetGroup, 160, 0.3f));
-            else StartCoroutine(Fade(sheetGroup, 0.3f, 1f, 0.2f));
+            else sheetGroup.alpha = 1f;
         }
 
         Image ProgressLine(string label, bool indeterminate = false)
@@ -1675,7 +1899,9 @@ namespace InstallerAssistant.App
         IEnumerator WaitClickOrTap()
         {
             clicked = null; tapped = null;
+            waitingForInstaller = true;
             while ((clicked == null || clicked == "dismiss") && tapped == null) yield return null;
+            waitingForInstaller = false;
         }
 
         // ================================================================== zone check
@@ -1710,12 +1936,12 @@ namespace InstallerAssistant.App
         /// Anchors the zone hints on the modules themselves: "Reader 2 · 4 wires" where the cable seems to be,
         /// "Reader 1 · move here" where its label says it goes.
         /// </summary>
-        void ShowZone(ControllerReading rd, CameraFrame frame)
+        void ShowZone(ControllerReading rd, CameraFrame frame, IEnumerable<ModuleReading> observedModules = null)
         {
             zoneShown = false;
             if (zone == null || zone.Status != ZoneStatus.Elsewhere || zoneFrom == null) return;
             if (zone.Found != null)
-                foreach (var m in zone.Candidates)
+                foreach (var m in observedModules ?? zone.Candidates)
                     if (m.Module == zone.Found && m.Centre.Valid) view.Anchor(CameraKeys.Module(m.Module.Id), m.Centre, frame);
             var here = ModuleReading.Mean(rd.Positions);
             if (here.Valid) view.Anchor(CameraKeys.Module(zone.Expected.Id), here, frame);
@@ -1822,6 +2048,7 @@ namespace InstallerAssistant.App
 
         void ClearMarks()
         {
+            anchorEpoch++; // an in-flight alignment read belongs to the end we are leaving
             foreach (var m in marks) if (m.Root != null) Destroy(m.Root.gameObject);
             marks.Clear();
         }
@@ -1912,11 +2139,43 @@ namespace InstallerAssistant.App
             return list.Count > 0 ? list.ToArray() : pins;
         }
 
+        void SuspendTorch()
+        {
+            torchSuspended = true;
+            (view as ArCameraView)?.TurnTorchOff();
+            RefreshTorchButton();
+        }
+
+        void RefreshTorchButton()
+        {
+            if (torchButton == null) return;
+            var cameraView = view as ArCameraView;
+            bool? available = torchSuspended || cameraView == null ? false : cameraView.TorchAvailable;
+            RenderTorchButton(available, available == true && cameraView.TorchOn);
+        }
+
+        void RenderTorchButton(bool? available, bool on)
+        {
+            var face = torchButton.image;
+            face.transform.parent.gameObject.SetActive(available != false && !snapshotExpanded);
+            torchButton.interactable = available == true;
+            var colour = on ? AccentSoft : Surface;
+            if (face.color == colour) return;
+            face.color = colour;
+            DrawIcon((RectTransform)face.transform.Find("Icon"), on ? Icon.FlashlightOn : Icon.Flashlight,
+                TorchDiameter * 0.42f, on ? Accent : Ink);
+        }
+
         void UpdateCheck()
         {
             if (camRoot == null || view == null) return;
             view.Tick();
             float t = Time.unscaledTime;
+            if (torchButton != null && t >= nextTorchRefresh)
+            {
+                RefreshTorchButton();
+                nextTorchRefresh = t + 0.15f;
+            }
             float inv = view.MarkerScale;
 
             // every marker sits where the view says its terminal is now; unknown or out of view = hidden
@@ -1931,7 +2190,11 @@ namespace InstallerAssistant.App
                 if (m.Root.gameObject.activeSelf != show) m.Root.gameObject.SetActive(show);
                 m.Animate(t, inv);
             }
-            foreach (var a in arrows) a.Update(markersRT, -tagSide, t, inv);
+            foreach (var a in arrows)
+            {
+                if (a.From.Known && a.To.Known) a.Update(markersRT, -tagSide, t, inv);
+                else if (a.Root.gameObject.activeSelf) a.Root.gameObject.SetActive(false);
+            }
             PlaceZonePill(zoneFrom, zone != null && zone.Found != null ? CameraKeys.Module(zone.Found.Id) : null, inv);
             PlaceZonePill(zoneTo, zone != null ? CameraKeys.Module(zone.Expected.Id) : null, inv);
 

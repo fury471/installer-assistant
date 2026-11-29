@@ -28,6 +28,7 @@ from .colour import srgb_to_lab
 
 MODELS = Path(__file__).resolve().parents[1] / "models"
 MODEL = MODELS / "pins.joblib"
+READER_PRESENCE_MODEL = MODELS / "reader_presence.joblib"
 NO_WIRE = -1
 GRID = (20, 7)                                         # (width, height) the canonical window is shrunk to
 FEATURE_SIZE = {"A1610": GRID, "A4020E": GRID}         # same shape for every device (kept for older tools)
@@ -224,6 +225,12 @@ class PinReader:
         self.path = path or MODEL
         bundle = joblib.load(self.path)
         self.presence, self.colour = bundle["presence"], bundle["colour"]
+        # The forests were trained with n_jobs=-1, and predict then spreads 400 trees over a thread pool on every
+        # call. For the handful of windows of one read that dispatch costs more than the trees themselves
+        # (measured: 140 ms -> 38 ms for both forests on 8 windows, identical probabilities), so predict in one thread.
+        for forest in (self.presence, self.colour):
+            if hasattr(forest, "n_jobs"):
+                forest.n_jobs = 1
         self.temperature = float(bundle["temperature"])
         self.answers = [NO_WIRE] + [int(c) for c in self.colour.classes_]
         self.info = bundle.get("info", {})
@@ -238,13 +245,40 @@ class PinReader:
         return (path or MODEL).exists()
 
     def read(self, windows: List[np.ndarray], references: List[np.ndarray], aligned: bool = False,
-             anchored: bool = False) -> List[Tuple[int, float]]:
+             anchored: bool = False, presence: Optional[np.ndarray] = None) -> List[Tuple[int, float]]:
         """windows: canonical pin windows; references: the same windows of the empty device, cut with SLACK px more."""
         if not windows:
             return []
         F = [window_features(w, r, aligned=aligned, anchored=anchored) for w, r in zip(windows, references)]
-        p_wire = self.presence.predict_proba(np.array([f[0] for f in F]))[:, 1]
+        p_wire = self.presence.predict_proba(np.array([f[0] for f in F]))[:, 1] if presence is None else presence
         raw = combine(p_wire, self.colour.predict_proba(np.array([f[1] for f in F])))
         best = decide(raw)
         p = calibrated(raw, self.temperature)
         return [(self.answers[k], float(p[i, k])) for i, k in enumerate(best)]
+
+
+class ReaderPresence:
+    """Reader-only presence model. Appearance references never participate in terminal localization."""
+
+    def __init__(self, path: Path = READER_PRESENCE_MODEL):
+        import joblib
+        bundle = joblib.load(path)
+        self.model, self.references, self.box = bundle["model"], bundle["references"], bundle["box"]
+        self.model.n_jobs = 1
+
+    @staticmethod
+    def select(housing, references):
+        appearance = srgb_to_lab(cv2.resize(housing, (32, 20)))
+        return min(references, key=lambda r: float(np.median(np.linalg.norm(appearance - r["appearance"], axis=2))))
+
+    @staticmethod
+    def features(w, ref):
+        # The reader's own line/edge appearance distinguishes wires from changed plastic and PCB backgrounds.
+        return np.concatenate([presence_features(*compare(w, ref, aligned=True)[:2], anchored=True), features(w)])
+
+    def predict(self, view, shift, windows):
+        x0, y0, x1, y1 = self.box
+        dx, dy = shift
+        ref = self.select(view[y0 + dy:y1 + dy, x0 + dx:x1 + dx], self.references)
+        P = [self.features(w, r) for w, r in zip(windows, ref["windows"])]
+        return self.model.predict_proba(np.array(P))[:, 1]
