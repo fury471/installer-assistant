@@ -23,6 +23,7 @@ namespace InstallerAssistant.App
         enum Tab { Home, Reports, Settings }
 
         const float AppBarH = 136, TabBarH = 168, BottomBarH = 232;
+        bool scanAnotherCable;
 
         // ================================================================== Home
 
@@ -33,7 +34,7 @@ namespace InstallerAssistant.App
         void ShowHome()
         {
             var pendingList = Pending();
-            var pending = pendingList.Count > 0 ? pendingList[0] : null;
+            var pending = !scanAnotherCable && pendingList.Count > 0 ? pendingList[0] : null;
             var s = NewScreen(Page);
             // the dock is built first so the timeline above it can scroll clear of it, whatever its height
             var dock = ScanDock(s, pending);
@@ -65,7 +66,7 @@ namespace InstallerAssistant.App
                 {
                     Time = c1.SavedAt.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), Title = c1.Title + " · " + EndName(c1, c1.FirstEnd) + " end saved",
                     Line = "Scan the " + EndName(c1, Other(c1.FirstEnd)) + " end to finish the check.", Highlight = true,
-                    Chip = p => Chip(p, "1 of 2 ends", WarnSoft, WarnInk), Tap = () => StartCheck(Other(c1.FirstEnd)),
+                    Chip = p => Chip(p, "1 of 2 ends", WarnSoft, WarnInk), Tap = () => ResumeCheck(c1),
                 });
             }
             var sorted = new List<Report>(reports);
@@ -107,6 +108,14 @@ namespace InstallerAssistant.App
             var ht = VBox(head, 10); Flex(ht);
             Txt(ht, pending != null ? "Finish " + pending.Title : "Scan a cable label", Head, Ink, Face.Semi);
             Txt(ht, pending != null ? "It is waiting for its " + other + " end." : "At the reader or the controller. The app pairs the two ends.", Small, Ink2).lineSpacing = 10;
+            if (pending != null)
+            {
+                var dismiss = Img("Scan a different cable", head, null, Color.clear, 0);
+                Fixed(dismiss.rectTransform, TouchTarget, TouchTarget);
+                var icon = Badge(dismiss.rectTransform, BadSoft, Icon.Cross, 84, Bad);
+                Place(icon.rectTransform, new Vector2(.5f, .5f), Vector2.zero, new Vector2(84, 84));
+                MakeButton(dismiss, () => { scanAnotherCable = true; ShowHome(); });
+            }
 
             // the three steps, shown once as feedforward; the current one is blue
             int current = pending != null ? 2 : 1;
@@ -132,7 +141,12 @@ namespace InstallerAssistant.App
 
             var go = HRow(dock, 144);
             go.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth = true;
-            Btn(go, pending != null ? "Scan the " + other + " end" : "Scan a cable", ButtonKind.Primary, () => StartCheck(NextEnd()), 144);
+            Btn(go, pending != null ? "Scan the " + other + " end" : "Scan a cable", ButtonKind.Primary,
+                () =>
+                {
+                    if (pending != null) ResumeCheck(pending);
+                    else BeginCheck(op?.StartEnd ?? CableEnd.Unknown, scanAnotherCable, null);
+                }, 144);
 
             // size the dock to its content now, so the scroll area above can stop where the dock starts
             LayoutRebuilder.ForceRebuildLayoutImmediate(dock);

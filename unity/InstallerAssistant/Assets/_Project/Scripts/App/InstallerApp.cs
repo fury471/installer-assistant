@@ -176,6 +176,7 @@ namespace InstallerAssistant.App
             if (toastGroup != null) toastGroup.alpha = 0;
             reports.Clear();
             cables.Clear();
+            scanAnotherCable = false;
             // live records are the installer's work and outlive the session; only the Wizard of Oz starts from nothing
             if (records != null && op != null) records.Clear();
             ClearCheckState();
@@ -235,15 +236,20 @@ namespace InstallerAssistant.App
         {
             Cable c;
             if (cables.TryGetValue(label.Key, out c)) return c;
+            c = CreateCable(label);
+            cables[label.Key] = c;
+            return c;
+        }
+
+        Cable CreateCable(CableLabel label)
+        {
             var r = AxisCatalog.Resolve(label) ?? rule;
-            c = new Cable
+            return new Cable
             {
                 Label = label.AtEnd(CableEnd.Unknown), Rule = r, State = CableState.New,
                 Title = TitleOf(label, r),
                 Detail = Short(r.DeviceModel) + " → " + Short(r.ControllerModel) + ", " + r.Connector.Name,
             };
-            cables[label.Key] = c;
-            return c;
         }
 
         /// <summary>"Door 1 reader", or "Reader C01" for a cable without a door.</summary>
@@ -259,6 +265,7 @@ namespace InstallerAssistant.App
             if (c.State == CableState.Verified) return;
             if (c.State != CableState.OneEnd) { c.FirstEnd = e; c.SavedAt = at; }
             c.State = CableState.OneEnd;
+            scanAnotherCable = false;
         }
 
         /// <summary>Cables with one end saved, the most recent first.</summary>

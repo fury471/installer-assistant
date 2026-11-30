@@ -74,3 +74,68 @@ A4020-E 实物固定，已完成一次有效初读。手机转向时有清楚的
 ### 结论
 
 保留首扫参考与短时持有，增加受约束的中间视角。相邻参考扩大了受控室内灯回放的覆盖范围，闪光灯层没有增加。尚未覆盖手机 v9。下一步现场比较保持实物不动时的缓慢转角、快速转角与回到首扫原角度，检查是否出现半孔距外偏移。现场贴合率、转角跟踪范围与手机帧时仍待验证。
+
+## 2026-11-29 · Controller 出画后端口标注漂移
+
+### 方法出处
+
+- 沿用 v5/v6 的世界锚点、半孔距复核和两张一致画面重定位。v6 恢复了两端旧锚点直接出图，v7–v9 的纹理修正针对 Reader。见 [v6 优化记录](../../../output/ar-overlay-continuity-20261123/optimization-log.md)及本页 v8/v9。
+- ARCore [Working with Anchors](https://developers.google.com/ar/develop/anchors)（2024-10-31）建议给相邻物体共用局部锚点。工程已有整排共用的 ARCore 锚点。本步试验假设是用当前图像复核失视后的 Controller 锚点，再恢复显示。
+
+### 适用条件
+
+Android Live，AXIS A1610 固定，已成功读出，移开超过 3 秒再回画。用户截图表明旧标注在回画时仍显示、整排偏离接线口。截图用于确认现象，没有连续 ARCore 位姿和识别请求日志。离线夹具使用独立端口真值和人为施加的 AR 位姿偏差。
+
+### 这一步改什么
+
+以 main 的合并提交 4113ac4 为基线，在 chen/optimization 上让 Controller 端口标注在出画或跟踪丢失后等既有后台定位复核。旧锚点在半孔距内可一次确认，较大偏差由两张一致新画面重锚。跨可见性变化的 Controller 检测结果或待确认候选不得参与恢复。沿用触发条件和后台节奏，3 秒作为现场复现条件。Reader 仍用既有显示路径。代码范围为 ArRig、KeepMarksAligned 与对应几何回归。
+
+### 怎样算通过
+
+- 以 Controller 端口排作为对照。候选应保留首扫显示，出画或丢失跟踪后旧投影返回时应隐藏端口标注。半孔距内的一次复核即可恢复，超过半孔距时单帧与重复帧均不能恢复，第二个独立且一致的画面恢复，最大误差低于半孔距。
+- Reader 同角度回画时仍立即显示。已有几何、流程、领域和感知测试通过，构建 App 场景并验证 Android 包签名。真实贴合和等待时长由手机现场验证。
+
+### 实际结果
+
+- 同一测试夹具在 4113ac4 上退出 1，失败项是模拟出画 4 秒后旧 Controller 投影仍可见。候选的 Unity `InstallerAssistant.AR.Editor.ArGeometryChecks.Run` 输出 `ALL PASSED: 86`，新增 11 项。模拟锚点偏移 3 个孔距，单帧、重复帧和跨跟踪区间的旧候选均未恢复显示。两张一致新画面后 8/8 个端口恢复，最大偏差按三位小数报告为 0.000 孔距。Reader 回到原角度立即显示。见[改前失败](../../../output/ar-controller-return-20261129/geometry-baseline-red.log)和[逐项结果](../../../output/ar-controller-return-20261129/geometry-checks.txt)。
+- `InstallerAssistant.App.Editor.ReaderFlowCheckBatch.Run` 输出 `ALL PASSED: 65`。设置 `DOTNET_ROLL_FORWARD=Major` 后运行 `dotnet run --project tools/domain-tests -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true`，101 项通过。`E:/ia-env/venv/Scripts/python.exe -m pytest ml/tests --basetemp=E:/vrar/axis1/tmp/controller-return-20261129/pytest-local` 输出 `63 passed, 1 warning`。[流程](../../../output/ar-controller-return-20261129/flow-checks.txt) · [领域](../../../output/ar-controller-return-20261129/domain.log) · [感知](../../../output/ar-controller-return-20261129/pytest-local.log)
+- 沙盒首轮 Unity 许可证 IPC 超时，感知测试停在本地 TestClient，后续用本机进程运行。首轮本机几何夹具漏引入 CableEnd 命名空间，已补齐。最终编辑器几何跑批在调用运行时销毁接口时有 edit-mode 日志，流程跑批有 Search 索引初始化异常。两项最终均退出 0。见[运行命令](../../../output/ar-controller-return-20261129/run-unity.ps1)及同目录的日志。
+- Android 跑批 `InstallerAssistant.App.Editor.ReaderFlowCheckBatch.BuildAndroid` 退出 0，输出 `Build Finished, Result: Success.`。APK 为 59827619 字节，SHA-256 为 `f54232b03980b2313c18b6319fa2c0948f4ebbf003ac9485eaea3570bf25c5c3`。apksigner 验证 v2 签名通过，证书与 v11 一致，最终包与 Unity 构建产物 444/444 个有效载荷条目一致。[构建日志](../../../output/ar-controller-return-20261129/android.log) · [验签日志](../../../output/ar-controller-return-20261129/apk-signature.txt)
+- `adb install -r` 输出 `Success`，手机上的包与交付 APK 的 SHA-256 一致。本机 5055 `/health` 返回 HTTP 200（classical-3），USB 转发 1 条。手机对实体接线口的贴合精度、回画等待和不同角度的稳定性未验证。[安装日志](../../../output/ar-controller-return-20261129/adb-install.txt) · [服务与转发](../../../output/ar-controller-return-20261129/phone-service.txt)
+
+### 结论
+
+通过离线几何和流程门槛，作为 v12 手机候选保留。生产修改是 [ArRig.cs](../unity/InstallerAssistant/Assets/_Project/Scripts/AR/ArRig.cs) 和 [InstallerApp.Check.cs](../unity/InstallerAssistant/Assets/_Project/Scripts/App/InstallerApp.Check.cs)，回归新增于 [ArGeometryChecks.cs](../unity/InstallerAssistant/Assets/_Project/Scripts/AR/Editor/ArGeometryChecks.cs)。源码快照收录 Git 跟踪文件和本步的工作树修改，感知回归另外使用本机已有未跟踪测试夹具。见 [v12 交付](../../../versions/v12/README.md)。现场用 Controller 首扫后完整移开 4–5 秒，回到原角度并重复一次斜视回画，观察 4 个已接线端子是否贴合及标注恢复等待。
+
+## 2026-11-29 · Controller 本地纹理回画
+
+### 方法出处
+
+复用 v7–v9 Reader 的 ArPinImageMatcher、两帧一致确认和锚点局部坐标重投影。沿用 v6 由世界投影决定可见性的行为。Controller 回画试验增加局部匹配失败后的搜索范围，以覆盖较大的 AR 位姿偏移。
+
+### 适用条件
+
+Android Live，固定 AXIS A1610，首扫成功。现场 v12 的取景记录用于验证旧锚点已回画但显示被挡住。日志没有同步的回画相机帧。用既有 A1610 感知原图和真值平移生成回放输入，评估匹配和最终端口坐标。
+
+### 这一步改什么
+
+以 v12 源码和工作树为基线。去掉 Controller 的 v12 显示等待，复用 Reader 纹理参考生成与显示纠偏，用 Controller 自己的孔距。原有匹配范围先运行，Controller 需要复核且窄搜索失败时允许扩大搜索；沿用 0.12 秒采样间隔，扩大搜索失败后加一个间隔。Reader 的范围和阈值保持原样。保留既有后台位置复核。
+
+### 怎样算通过
+
+Controller 原角度重新入画时可立即绘制旧投影，首扫和 Reader 返回通过原有回归。带已知远距离平移的 A1610 图像在两张一致新输入后恢复全部端口，误差小于半孔距。不同图像和重复纹理继续拒绝。记录编辑器实测匹配耗时，构建验签并核查手机覆盖安装。实物贴合和移动时手机帧率待现场验证。
+
+首轮使用 ±96 像素全量搜索，两次匹配合计 53.1 ms。为减小回画时的开销，最终候选先按每 5 个纹理采样点取 1 个筛选搜索位置，相关性低于 0.55 的位置不做全量评分。通过筛选后仍用原相关阈值 0.82、次峰差 0.07 和双帧位置一致门槛。Controller 扩大搜索的最短采样间隔改为 0.24 秒。拿同一原图和同样的平移复测，并增加完全重复和合成纹理输入。
+
+### 实际结果
+
+- v12 手机日志有 61 次 Controller 取景采样，其中 37 次旧锚点已投回画面且仍待确认。37/37 次没有绘制任何端口。该记录没有恢复确认事件。[摘要](../../../output/ar-controller-texture-20261129/phone-summary.txt) · [原始 AR 日志](../../../output/ar-controller-texture-20261129/20261129-230726.jsonl)
+- 同一 Unity 几何回归在 v12 源码上失败于「Controller 回画后在后台响应前恢复显示」。首轮候选几何 100 项通过。取 A1610 原图 f165，320×180 纹理平移 (60, −12) 像素，比原 ±28 搜索更远。两张一致纹理输入后 8/8 次端口投影恢复，最大偏差按三位小数报告 0.000 孔距。该平移回放没有重现照明或视角的变化。[v12 对照](../../../output/ar-controller-texture-20261129/geometry-baseline-red.log) · [首轮结果](../../../output/ar-controller-texture-20261129/geometry-initial-checks.txt)
+- `DOTNET_ROLL_FORWARD=Major dotnet run --no-restore --project tools/domain-tests` 输出 `ALL PASSED`，101 项。感知首轮受 C 盘空间耗尽影响，日志为 5 failed、58 passed。把测试临时文件和输出句柄都放到 E 盘后重跑 `pytest ml/tests`，输出 `63 passed, 1 warning in 35.08s`。[领域](../../../output/ar-controller-texture-20261129/domain.log) · [感知重跑](../../../output/ar-controller-texture-20261129/pytest-local.log)
+- 最终 `InstallerAssistant.AR.Editor.ArGeometryChecks.Run` 输出 `ALL PASSED: 115`。同一 A1610 原图和另一个合成纹理夹具都恢复 8/8 个端口，最大偏差按三位小数报告 0.000 孔距。两组的空白影像和复制出的重复纹理均被拒绝。原图两次匹配累计 11.1 ms，首轮全量扩展搜索为 53.1 ms，合成纹理为 12.0 ms。耗时仅是 Unity 编辑器的匹配和端口校正，未测 Android 帧时间。[逐项结果](../../../output/ar-controller-texture-20261129/geometry-checks.txt) · [运行命令](../../../output/ar-controller-texture-20261129/run-final.ps1)
+- `InstallerAssistant.App.Editor.ReaderFlowCheckBatch.Run` 输出 `ALL PASSED: 65`。Unity 编辑器仍记录既有 Search 索引异常，测试退出 0。Android `InstallerAssistant.App.Editor.ReaderFlowCheckBatch.BuildAndroid` 退出 0，输出 `Build Finished, Result: Success.`。APK 为 63288431 字节，SHA-256 为 `b603aa2eae63fc18cb9337ef856d230446635cf6a75c8a9b7abd8e1238ae56c7`。apksigner 验证 v2 通过，证书与 v12 一致，APK 有效载荷 444/444 项匹配 Unity 构建产物。[流程](../../../output/ar-controller-texture-20261129/flow-checks.txt) · [构建](../../../output/ar-controller-texture-20261129/android-final.log) · [验签](../../../output/ar-controller-texture-20261129/apk-signature.txt)
+- `adb install -r` 输出 `Success`，手机 APK 与交付包 SHA-256 一致。本机 5055 `/health` 返回 HTTP 200（classical-3），USB 转发 1 条。手机实物贴合精度、回画纠偏等待和不同角度下的恢复范围未验证。[安装](../../../output/ar-controller-texture-20261129/adb-install.txt) · [服务](../../../output/ar-controller-texture-20261129/phone-service.txt)
+
+### 结论
+
+通过离线和构建门槛，交付 [v13](../../../versions/v13/README.md) 作手机候选。生产修改集中于 [ArRig.cs](../unity/InstallerAssistant/Assets/_Project/Scripts/AR/ArRig.cs) 和 [ArPinImageMatcher.cs](../unity/InstallerAssistant/Assets/_Project/Scripts/AR/ArPinImageMatcher.cs)，回归见 [ArGeometryChecks.cs](../unity/InstallerAssistant/Assets/_Project/Scripts/AR/Editor/ArGeometryChecks.cs)。世界投影仍提供即时绘制，平移超出匹配范围或新画面的纹理证据不足时可能暂时保留偏移。现场先复测同角度移开 4–5 秒后回画，再测斜视回画。
