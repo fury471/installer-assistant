@@ -39,28 +39,51 @@ namespace InstallerAssistant.Labels
                 }
                 yield break;
             }
-            string text = null; ImagePoint[] corners = new ImagePoint[0]; bool found = false;
             if (frame != null && frame.Format == FramePixels.Rgba32)
             {
                 // decode on a worker thread, so the camera picture stays smooth while ZXing searches the frame
-                var task = System.Threading.Tasks.Task.Run(() =>
-                {
-                    string t; ImagePoint[] c;
-                    found = Decode(frame, out t, out c);
-                    text = t; corners = c;
-                });
+                var task = System.Threading.Tasks.Task.Run(() => DecodeLabels(frame));
                 while (!task.IsCompleted) yield return null;
-                if (task.IsFaulted) { Debug.LogWarning("[InstallerAssistant] QR decoding failed: " + task.Exception); found = false; }
+                if (task.IsFaulted)
+                {
+                    Debug.LogWarning("[InstallerAssistant] QR decoding failed: " + task.Exception);
+                    done(new LabelScan { Status = LabelScanStatus.NotFound, FrameId = id });
+                }
+                else done(task.Result);
             }
-            else found = Decode(frame, out text, out corners);   // JPEG frames need Texture2D: main thread only
-            if (!found) { done(new LabelScan { Status = LabelScanStatus.NotFound, FrameId = id }); yield break; }
-            if (!CableLabel.TryParse(text, out label))
+            else done(DecodeLabels(frame));   // JPEG frames need Texture2D: main thread only
+        }
+
+        static LabelScan DecodeLabels(CameraFrame frame)
+        {
+            long id = frame?.Id ?? 0;
+#if ZXING_NET
+            if (TopDownRgba(frame, out var rgba, out int w, out int h))
             {
-                Debug.Log("[InstallerAssistant] QR code is not a cable label: " + text);
-                done(new LabelScan { Status = LabelScanStatus.Unreadable, FrameId = id, Corners = corners });
-                yield break;
+                var reader = MakeReader();
+                var source = new ZXing.RGBLuminanceSource(rgba, w, h, ZXing.RGBLuminanceSource.BitmapFormat.RGBA32);
+                var results = reader.DecodeMultiple(source);
+                var choices = new List<LabelScan>();
+                var seen = new HashSet<string>();
+                if (results != null)
+                    foreach (var result in results)
+                        if (CableLabel.TryParse(result.Text, out var label) && seen.Add(label.Payload))
+                            choices.Add(Found(label, result, id, w, h));
+                if (choices.Count > 1)
+                    return new LabelScan { Status = LabelScanStatus.Found, Label = choices[0].Label, FrameId = id,
+                        Corners = choices[0].Corners, Choices = choices.ToArray() };
+                if (choices.Count == 1) return choices[0];
+
+                // Keep single-QR recovery for frames the multi detector could not read.
+                var single = reader.Decode(source);
+                if (single != null && CableLabel.TryParse(single.Text, out var fallback))
+                    return Found(fallback, single, id, w, h);
+                var unreadable = single ?? (results != null && results.Length > 0 ? results[0] : null);
+                if (unreadable != null)
+                    return new LabelScan { Status = LabelScanStatus.Unreadable, FrameId = id, Corners = Corners(unreadable, w, h) };
             }
-            done(new LabelScan { Status = LabelScanStatus.Found, Label = label, FrameId = id, Corners = corners });
+#endif
+            return new LabelScan { Status = LabelScanStatus.NotFound, FrameId = id };
         }
 
         /// <summary>Decodes a QR code in the frame; corners are normalised to the frame (x right, y down).
@@ -71,13 +94,33 @@ namespace InstallerAssistant.Labels
             byte[] rgba; int w, h;
             if (!TopDownRgba(frame, out rgba, out w, out h)) return false;
 #if ZXING_NET
+            var source = new ZXing.RGBLuminanceSource(rgba, w, h, ZXing.RGBLuminanceSource.BitmapFormat.RGBA32);
+            var result = MakeReader().Decode(source);
+            if (result == null || string.IsNullOrEmpty(result.Text)) return false;
+            text = result.Text;
+            corners = Corners(result, w, h);
+            return true;
+#else
+            return false;
+#endif
+        }
+
+#if ZXING_NET
+        static ZXing.BarcodeReaderGeneric MakeReader()
+        {
             var reader = new ZXing.BarcodeReaderGeneric();
             reader.Options.PossibleFormats = new List<ZXing.BarcodeFormat> { ZXing.BarcodeFormat.QR_CODE };
             reader.Options.TryHarder = true;
-            var source = new ZXing.RGBLuminanceSource(rgba, w, h, ZXing.RGBLuminanceSource.BitmapFormat.RGBA32);
-            var result = reader.Decode(source);
-            if (result == null || string.IsNullOrEmpty(result.Text)) return false;
-            text = result.Text;
+            return reader;
+        }
+
+        static LabelScan Found(CableLabel label, ZXing.Result result, long id, int w, int h)
+        {
+            return new LabelScan { Status = LabelScanStatus.Found, Label = label, FrameId = id, Corners = Corners(result, w, h) };
+        }
+
+        static ImagePoint[] Corners(ZXing.Result result, int w, int h)
+        {
             // ZXing returns the finder pattern centres; the label frame is their bounding box, a little larger
             float x0 = 1, x1 = 0, y0 = 1, y1 = 0;
             if (result.ResultPoints != null)
@@ -89,13 +132,11 @@ namespace InstallerAssistant.Labels
             if (x1 > x0 && y1 > y0)
             {
                 float mx = (x1 - x0) * 0.25f, my = (y1 - y0) * 0.25f;
-                corners = Box((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + mx, (y1 - y0) / 2 + my);
+                return Box((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + mx, (y1 - y0) / 2 + my);
             }
-            return true;
-#else
-            return false;
-#endif
+            return Array.Empty<ImagePoint>();
         }
+#endif
 
         /// <summary>RGBA bytes with row 0 at the top (frames carry Unity's bottom-up order).</summary>
         static bool TopDownRgba(CameraFrame f, out byte[] rgba, out int w, out int h)

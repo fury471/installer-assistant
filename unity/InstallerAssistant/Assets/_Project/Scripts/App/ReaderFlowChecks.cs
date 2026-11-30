@@ -270,6 +270,227 @@ namespace InstallerAssistant.App.Editor
             app.StopAllCoroutines();
             yield return CheckRescan();
             yield return CheckEncoding();
+#if ZXING_NET
+            yield return CheckQrChoice();
+#endif
+            yield return CheckScanDock();
+        }
+
+#if ZXING_NET
+        IEnumerator CheckQrChoice()
+        {
+            string controller = label.AtEnd(CableEnd.Controller).Payload;
+            const string other = "IA|C02|D2|A1610.READER2|A4020E|DEV";
+            const string unrelated = "https://example.com/device";
+            var scanner = new QrLabelScanner();
+            Set("labels", scanner);
+            LabelScan scan = null;
+            var pair = QrFrame(controller, other, unrelated);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            yield return scanner.Scan(pair, s => scan = s);
+            watch.Stop();
+            Assert(scan?.Choices?.Length == 2 && Array.Exists(scan.Choices, c => c.Label.Payload == controller) &&
+                Array.Exists(scan.Choices, c => c.Label.Payload == other), "ZXing distinct project QR labels, ignoring a third unrelated QR");
+            Assert(Array.TrueForAll(scan.Choices, c => c.FrameId == pair.Id && c.Corners.Length == 4) &&
+                Mathf.Abs(scan.Choices[0].Corners[0].X - scan.Choices[1].Corners[0].X) > .35f,
+                "QR candidates keep the original frame and distinct coordinates (" + watch.ElapsedMilliseconds + " ms editor coroutine)");
+            foreach (var frame in new[] { QrFrame(controller), QrFrame(controller, unrelated), QrFrame(controller, controller) })
+            {
+                yield return scanner.Scan(frame, s => scan = s);
+                Assert(scan.Status == LabelScanStatus.Found && scan.Label.Payload == controller && scan.Choices == null,
+                    "one distinct cable label retains automatic scanning");
+            }
+            yield return scanner.Scan(QrFrame(unrelated), s => scan = s);
+            Assert(scan.Status == LabelScanStatus.Unreadable, "unrelated QR alone remains unreadable");
+
+            view.ScanFrame = pair;
+            CableEnd? found = null;
+            app.StartCoroutine((IEnumerator)Call("ScanLabel", CableEnd.Unknown, null, "", new Action<CableEnd>(e => found = e)));
+            yield return Until(() => Get("labelPicker") != null, "multiple-QR picker");
+            var picker = (RectTransform)Get("labelPicker");
+            var texture = (Texture2D)Get("labelPickerTexture");
+            int requests = view.ScanFrameRequests;
+            var previewButtons = picker.Find("Safe/Frozen frame/Picture").GetComponentsInChildren<Button>();
+            Assert(previewButtons.Length == 2 && texture.width == pair.Width && texture.height == pair.Height,
+                "frozen image contains a tappable badge over each of two decoded QRs");
+            foreach (var button in previewButtons)
+            {
+                var a = button.GetComponent<RectTransform>().anchorMin;
+                Assert(Mathf.Abs(a.y - .66f) < .025f && (Mathf.Abs(a.x - .15f) < .025f || Mathf.Abs(a.x - .78f) < .025f),
+                    "badge lines up with its QR on the frozen image");
+            }
+            view.ScanFrame = QrFrame(controller);
+            yield return new WaitForSecondsRealtime(.2f);
+            Assert(found == null && view.ScanFrameRequests == requests && ReferenceEquals(Get("labelPickerTexture"), texture),
+                "scanner stops reading frames until the installer chooses");
+            view.ScanFrame = pair;
+            Array.Find(picker.GetComponentsInChildren<Button>(), b => b.name == "Cancel label selection").onClick.Invoke();
+            yield return new WaitForSecondsRealtime(.2f);
+            Assert(found == null && Get("labelPicker") == null && view.ScanFrameRequests > requests,
+                "cancel resumes live scan without reopening on the same frozen frame");
+            view.ScanFrame = QrFrame(controller);
+            yield return Until(() => found.HasValue, "automatic single-label scan after cancel");
+            Assert(found == CableEnd.Controller && Get("labelPicker") == null, "cancel releases the freeze and resumes live scan");
+
+            view.ScanFrame = pair;
+            found = null;
+            app.StartCoroutine((IEnumerator)Call("ScanLabel", CableEnd.Unknown, null, "", new Action<CableEnd>(e => found = e)));
+            yield return Until(() => Get("labelPicker") != null, "multiple-QR picker again");
+            picker = (RectTransform)Get("labelPicker");
+            previewButtons = picker.Find("Safe/Frozen frame/Picture").GetComponentsInChildren<Button>();
+            Array.Find(previewButtons, b => b.GetComponent<RectTransform>().anchorMin.x > .5f).onClick.Invoke();
+            yield return Until(() => found.HasValue, "selected reader reached normal scan completion");
+            Assert(found == CableEnd.Device && ((CableLabel)Get("cable")).Payload == other &&
+                view.AnchoredLabelFrame == pair.Id && view.Anchors[CameraKeys.Label].x > .5f,
+                "right QR submits its own label, original frame and original coordinates");
+
+            app.StartCoroutine((IEnumerator)Call("ScanLabel", CableEnd.Device, label.AtEnd(CableEnd.Controller), "",
+                new Action<CableEnd>(_ => throw new Exception("Same-end label advanced"))));
+            yield return Until(() => Get("labelPicker") != null, "picker during pairing");
+            picker = (RectTransform)Get("labelPicker");
+            previewButtons = picker.Find("Safe/Frozen frame/Picture").GetComponentsInChildren<Button>();
+            Array.Find(previewButtons, b => b.GetComponent<RectTransform>().anchorMin.x < .5f).onClick.Invoke();
+            yield return WaitTitle("This end is already saved");
+            Assert(Get("labelPicker") == null, "selected QR still goes through existing pairing validation");
+            app.StopAllCoroutines();
+
+            const string fourth = "IA|C04|D4|A1610.READER2|A4020E|CTRL";
+            var many = QrFrame(controller, other, "IA|C03|D3|A1610.READER1|A4020E|DEV", fourth);
+            yield return scanner.Scan(many, s => scan = s);
+            Assert(scan?.Choices?.Length == 4, "four project labels decode in one frame");
+            LabelScan picked = null;
+            app.StartCoroutine((IEnumerator)Call("PickLabel", many, scan.Choices, new Action<LabelScan>(item => picked = item)));
+            yield return Until(() => Get("labelPicker") != null, "four-QR picker");
+            picker = (RectTransform)Get("labelPicker");
+            var options = (RectTransform)picker.Find("Safe/Label options");
+            var preview = (RectTransform)picker.Find("Safe/Frozen frame");
+            var toggle = Array.Find(picker.GetComponentsInChildren<Button>(), b => b.name == "Button Show 4 labels");
+            var originalTexture = Get("labelPickerTexture");
+            float collapsedInset = preview.offsetMin.y;
+            Assert(!options.gameObject.activeSelf && toggle != null &&
+                preview.GetComponentsInChildren<Button>().Length == 4, "details start folded and four image badges remain tappable");
+            CaptureUi("qr-list-collapsed.png");
+            toggle.onClick.Invoke();
+            Canvas.ForceUpdateCanvases();
+            var scroll = options.GetComponentInChildren<ScrollRect>();
+            Assert(options.gameObject.activeSelf && scroll != null && scroll.content.rect.height > scroll.viewport.rect.height &&
+                preview.offsetMin.y > collapsedInset, "expanded details reserve a bounded scroll area for four labels");
+            CaptureUi("qr-list-expanded.png");
+            toggle.onClick.Invoke();
+            Assert(!options.gameObject.activeSelf && preview.offsetMin.y == collapsedInset &&
+                ReferenceEquals(originalTexture, Get("labelPickerTexture")), "folding restores the image area and preserves the frozen frame");
+            toggle.onClick.Invoke();
+            scroll.verticalNormalizedPosition = 0;
+            Canvas.ForceUpdateCanvases();
+            var last = scroll.content.GetChild(3).GetComponent<Button>();
+            var expected = scan.Choices[3];
+            last.onClick.Invoke();
+            yield return Until(() => picked != null, "last row selection");
+            Assert(ReferenceEquals(picked, expected) && picked.FrameId == many.Id,
+                "the last scrollable label submits its own original result");
+            app.StopAllCoroutines();
+            view.ScanFrame = null;
+        }
+
+        static CameraFrame QrFrame(params string[] labels)
+        {
+            const int width = 800, height = 460, size = 180;
+            var pixels = new byte[width * height * 4];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = 255;
+            var writer = new ZXing.QrCode.QRCodeWriter();
+            int[] left = { 30, 534, 286, 534 };
+            for (int n = 0; n < labels.Length; n++)
+            {
+                var qr = writer.encode(labels[n], ZXing.BarcodeFormat.QR_CODE, size, size);
+                int top = n < 2 ? 66 : 246;
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    if (!(n == 1 ? qr[y, size - 1 - x] : qr[x, y])) continue;
+                    int i = ((height - 1 - top - y) * width + left[n] + x) * 4;
+                    pixels[i] = pixels[i + 1] = pixels[i + 2] = 0;
+                }
+            }
+            return new CameraFrame { Id = 400 + labels.Length, Width = width, Height = height,
+                Format = FramePixels.Rgba32, Pixels = pixels };
+        }
+#endif
+
+        IEnumerator CheckScanDock()
+        {
+            var savedCable = Call("CableFor", label);
+            Call("MarkOneEnd", savedCable, CableEnd.Controller, DateTime.Now);
+            CableLabel.TryParse("IA|C02|D2|A1610.READER2|A4020E|DEV", out var other);
+            var second = Call("CableFor", other);
+            Call("MarkOneEnd", second, CableEnd.Device, DateTime.Now.AddMinutes(-1));
+            var store = (IRecordStore)Get("records");
+            Assert(store.TryGet(label.Key, out ControllerRecord saved), "pending check has a saved controller reading");
+            store.Forget(label.Key);
+            store.Save(saved);
+            var secondSaved = new CableRecord(other, AxisCatalog.Resolve(other), new[] { 0, 1, 2, 3 }, new bool[4], DateTime.Now);
+            store.Save(secondSaved);
+            Call("ShowHome");
+            yield return null;
+            var screen = (RectTransform)Get("screen");
+            var redCross = Array.Find(screen.GetComponentsInChildren<Button>(), b => b.name == "Scan a different cable");
+            Assert(redCross != null && Array.Exists(screen.GetComponentsInChildren<TMP_Text>(), t => t.text == "Finish Door 1 reader"),
+                "Finish card shows the red cross beside its title");
+            CaptureUi("scan-finish.png");
+            redCross.onClick.Invoke();
+            yield return null;
+            var buttons = screen.GetComponentsInChildren<Button>();
+            var start = Array.Find(buttons, b => b.name == "Button Scan a cable");
+            Assert(start != null && !Array.Exists(buttons, b => b.name == "Scan a different cable"),
+                "red cross returns Home to Scan a cable without a red cross");
+            Assert(((IList)Call("Pending")).Count == 2 &&
+                store.TryGet(label.Key, out ControllerRecord kept) && ReferenceEquals(saved, kept) &&
+                Array.Exists(screen.GetComponentsInChildren<TMP_Text>(), t => t.text == "Door 1 reader · controller end saved"),
+                "switching cables preserves saved readings and unfinished Activity entries");
+            CaptureUi("scan-new.png");
+            var scanner = new FoundLabel { Label = label };
+            Set("labels", scanner);
+            reader.Next.Enqueue(Reading(new[] { 0, 1, 2, 3 }, .99f));
+            start.onClick.Invoke();
+            yield return Until(() => ((TMP_Text)Get("stepLine")).text.Contains("of 2"), "scan the opposite label after dismissing Finish");
+            Assert(((TMP_Text)Get("stepLine")).text.Contains("end 1 of 2") && Get("ctrlRecord") == null,
+                "Scan a cable after the cross starts at end one even for the same cable");
+            Assert(store.TryGet(label.Key, out kept) && ReferenceEquals(saved, kept), "starting a new scan retains the old resumable reading until save");
+            yield return WaitButton("Save reader end");
+            app.GoHome();
+            yield return null;
+            var older = Array.Find(screen.GetComponentsInChildren<Button>(), b => b.name == "Event" &&
+                Array.Exists(b.GetComponentsInChildren<TMP_Text>(), t => t.text == "Door 2 reader · reader end saved"));
+            Assert(older != null, "older unfinished cable is still available in Activity after leaving a new scan");
+            older.onClick.Invoke();
+            yield return WaitTitle("This is another cable");
+            Assert(ReferenceEquals(Get("record"), secondSaved) && ReferenceEquals(Get("current"), second),
+                "Activity loads only the selected older cable and rejects another label");
+            scanner.Label = other.AtEnd(CableEnd.Controller);
+            reader.ControllerNext.Enqueue(new ControllerReading(new[] { 1, 0, 2, 3, -1, -1, -1, -1 }, new float[8]));
+            Press("Scan again");
+            yield return Until(() => ((TMP_Text)Get("stepLine")).text.Contains("end 2 of 2"), "selected unfinished cable accepts its remaining end");
+            Assert(((CableLabel)Get("cable")).Payload == scanner.Label.Payload && ReferenceEquals(Get("record"), secondSaved),
+                "selected pending cable resumes at its second end");
+            app.GoHome();
+            yield return null;
+            scanner.Label = label;
+            reader.Next.Enqueue(Reading(new[] { 0, 1, 2, 3 }, .99f));
+            Array.Find(screen.GetComponentsInChildren<Button>(), b => b.name == "Button Scan a cable").onClick.Invoke();
+            yield return WaitButton("Save reader end");
+            Press("Save reader end");
+            yield return Until(() => store.TryGet(label.Key, out CableRecord _), "save a new first end for the same cable");
+            Assert(!store.TryGet(label.Key, out ControllerRecord _) &&
+                store.TryGet(other.Key, out CableRecord otherReading) && ReferenceEquals(otherReading, secondSaved),
+                "saving the fresh first end replaces only that cable's older progress");
+            app.GoHome();
+            yield return null;
+            Assert(Array.Exists(screen.GetComponentsInChildren<Button>(), b => b.name == "Scan a different cable"),
+                "saving a first end restores the Finish action");
+        }
+
+        void CaptureUi(string filename)
+        {
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null) Capture(filename);
         }
 
         IEnumerator CheckRescan()
@@ -384,7 +605,8 @@ namespace InstallerAssistant.App.Editor
             var target = new RenderTexture(540,1200,24); target.Create(); cam.targetTexture = target;
             var canvas = (Canvas)Get("canvas"); canvas.renderMode = RenderMode.ScreenSpaceCamera; canvas.worldCamera = cam; canvas.planeDistance = 1;
             Canvas.ForceUpdateCanvases();
-            foreach (var b in ((RectTransform)Get("sheetButtons")).GetComponentsInChildren<Button>())
+            var sheetControls = Get("sheetButtons") as RectTransform;
+            foreach (var b in sheetControls != null ? sheetControls.GetComponentsInChildren<Button>() : Array.Empty<Button>())
             {
                 var corners = new Vector3[4]; b.GetComponent<RectTransform>().GetWorldCorners(corners);
                 foreach (var corner in corners) { var vp = cam.WorldToViewportPoint(corner); Assert(vp.y >= 0 && vp.y <= 1, "retry button lies inside viewport"); }
@@ -414,14 +636,29 @@ namespace InstallerAssistant.App.Editor
             public bool Live;
             public float ReadyAt;
             public bool Unavailable;
+            public CableEnd ShownEnd;
             public bool SeeThrough => false; public Vector2 LabelHint => Vector2.one * .5f; public float MarkerScale => 1;
-            public CameraFrame Latest => Live && !Unavailable && Time.unscaledTime >= ReadyAt
+            public CameraFrame ScanFrame;
+            public int ScanFrameRequests;
+            public long AnchoredLabelFrame;
+            public CameraFrame Latest
+            {
+                get
+                {
+                    if (ScanFrame != null) { ScanFrameRequests++; return ScanFrame; }
+                    return Live && !Unavailable && Time.unscaledTime >= ReadyAt
                 ? new CameraFrame { Id = ++id, Timestamp = Time.unscaledTimeAsDouble, Format = FramePixels.Rgba32, Width = 1, Height = 1, Pixels = new byte[4] }
                 : new CameraFrame { Id = ++id };
+                }
+            }
             public RectTransform Attach(RectTransform p) { var r = UiKit.Rect("Test camera",p); UiKit.Stretch(r); return r; }
-            public void Detach() { } public void Tick() { } public void ShowEnd(CableEnd e) { Anchors.Clear(); }
+            public void Detach() { } public void Tick() { } public void ShowEnd(CableEnd e) { ShownEnd = e; Anchors.Clear(); }
             public void ClearAnchors() { Anchors.Clear(); }
-            public void Anchor(string key, ImagePoint p, CameraFrame f) { Anchors[key] = new Vector2(p.X,p.Y); }
+            public void Anchor(string key, ImagePoint p, CameraFrame f)
+            {
+                Anchors[key] = new Vector2(p.X,p.Y);
+                if (key == CameraKeys.Label) AnchoredLabelFrame = f.Id;
+            }
             public bool TryGetPosition(string key, out Vector2 p) { return Anchors.TryGetValue(key,out p); }
             public EndSnapshot Snapshot(CableEnd e, ImagePoint[] p) { return new EndSnapshot { End = e }; }
         }

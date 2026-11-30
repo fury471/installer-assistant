@@ -38,7 +38,7 @@ namespace InstallerAssistant.App
 
         // ------------------------------------------------------------------ view state of the check
 
-        bool atController, checkAborted, needsFixAtController, modalOpen, snapshotExpanded, labelBoxOn;
+        bool atController, checkAborted, needsFixAtController, modalOpen, snapshotExpanded, labelBoxOn, freshCableCheck;
         CableEnd marksEnd;
         readonly List<PinMarker> marks = new List<PinMarker>();
         readonly List<FixArrow> arrows = new List<FixArrow>();
@@ -55,6 +55,8 @@ namespace InstallerAssistant.App
         RectTransform zoneFrom, zoneTo;
 
         RectTransform camRoot, markersRT, scanLine, qrBox, missingGuide;
+        RectTransform labelPicker;
+        Texture2D labelPickerTexture;
         TextMeshProUGUI titleText, stepLine, instructionText, sheetTitle, sheetSub, qrCaption;
         Image instructionDot;
         CanvasGroup instructionGroup, sheetGroup, snapshotGroup, flashGroup;
@@ -66,6 +68,7 @@ namespace InstallerAssistant.App
 
         void ClearCheckViews()
         {
+            CloseLabelPicker();
             foreach (var a in arrows) a.Destroy();
             arrows.Clear(); marks.Clear(); snapshotDots.Clear(); pulseRings.Clear();
             if (camRoot != null && view != null) view.Detach();
@@ -81,6 +84,7 @@ namespace InstallerAssistant.App
         void ClearCheckState()
         {
             cable = null; current = null; record = null; ctrlRecord = null;
+            freshCableCheck = false;
             check = null; results = null;
             readColours = null; readConfidence = null; readEdited = null;
             readFailed = false;
@@ -107,23 +111,34 @@ namespace InstallerAssistant.App
             return e == CableEnd.Controller ? Short(rule.ControllerModel) + " · " + rule.Connector.Name + " block"
                                             : (cable.HasDoor ? cable.DoorName + " · " : "") + Short(rule.DeviceModel) + " " + DeviceWord;
         }
-        /// <summary>The end the installer most likely is at when they press "Scan a cable" (the label decides).</summary>
-        CableEnd NextEnd()
-        {
-            var pending = Pending();
-            if (pending.Count > 0) return Other(pending[0].FirstEnd);
-            return op != null ? op.StartEnd : CableEnd.Unknown;
-        }
-
         // ================================================================== start, flow, exit
 
         /// <param name="expected">The end the installer is probably at; Unknown is fine, the label decides.</param>
-        void StartCheck(CableEnd expected)
+        void StartCheck(CableEnd expected) => BeginCheck(expected, false, null);
+
+        void ResumeCheck(Cable pending) => BeginCheck(Other(pending.FirstEnd), false, pending);
+
+        void BeginCheck(CableEnd expected, bool fresh, Cable pending)
         {
             StopAllCoroutines();
             toastCo = null;
             if (toastGroup != null) toastGroup.alpha = 0;
             ClearCheckState();
+            freshCableCheck = fresh;
+            if (pending != null)
+            {
+                bool loaded = pending.FirstEnd == CableEnd.Controller
+                    ? records.TryGet(pending.Label.Key, out ctrlRecord)
+                    : records.TryGet(pending.Label.Key, out record);
+                if (!loaded)
+                {
+                    Toast("The saved end is unavailable.");
+                    return;
+                }
+                current = pending;
+                rule = pending.Rule;
+                cable = pending.Label.AtEnd(pending.FirstEnd);
+            }
             log = new SessionLog(() => Time.unscaledTime - startTime, DateTime.Now.ToString("yyyyMMdd-HHmmss"));
             fixesOnFirstCheck = 0; confirmedByYou = 0; firstFixText = null; needsFixAtController = false;
             checkAborted = false; clicked = null; tapped = null;
@@ -133,13 +148,15 @@ namespace InstallerAssistant.App
             startTime = Time.unscaledTime;
             log.Add("start", "mode=" + (op != null ? "wizard_of_oz" : "live") + "; expected=" + CableLabel.EndCode(expected) +
                 "; second_opinion=" + useSecondOpinion + (op != null && op.FaultNames != null && op.Fault < op.FaultNames.Length ? "; fault=" + op.FaultNames[op.Fault] : ""));
-            StartCoroutine(CheckFlow(expected));
+            StartCoroutine(CheckFlow(expected, cable));
         }
 
-        IEnumerator CheckFlow(CableEnd expected)
+        IEnumerator CheckFlow(CableEnd expected, CableLabel savedEnd)
         {
             CableEnd here = CableEnd.Unknown;
-            yield return Arrive(expected, null, "Scan the label", "The label tells the app which cable this is and which end you are at.", e => here = e);
+            string firstHint = savedEnd == null ? "The label tells the app which cable this is and which end you are at."
+                : "The label pairs this end with the " + EndWord(savedEnd.End) + " end you saved.";
+            yield return Arrive(expected, savedEnd, savedEnd == null ? "Scan the label" : "End 2 of 2", firstHint, e => here = e);
             if (checkAborted) yield break;
 
             bool otherEndSaved = here == CableEnd.Controller ? record != null : ctrlRecord != null;
@@ -231,6 +248,7 @@ namespace InstallerAssistant.App
 
         IEnumerator ScanLabel(CableEnd expected, CableLabel pairWith, string why, Action<CableEnd> done)
         {
+            byte[] dismissedPixels = null;
             while (true)
             {
                 Instruction("Hold the phone 20 to 30 cm from the cable label", Accent);
@@ -244,12 +262,28 @@ namespace InstallerAssistant.App
                 {
                     scan = null;
                     frame = view.Latest;
-                    yield return labels.Scan(frame, s => scan = s);
+                    if (dismissedPixels == null || !ReferenceEquals(frame?.Pixels, dismissedPixels))
+                    {
+                        dismissedPixels = null;
+                        yield return labels.Scan(frame, s => scan = s);
+                    }
                     if (scan != null && scan.Status == LabelScanStatus.Found) break;
                     if (Time.unscaledTime - t0 >= LabelSearchSeconds) break;
                     yield return null;
                 }
                 scanLine.gameObject.SetActive(false);
+
+                if (scan?.Choices != null && scan.Choices.Length > 1)
+                {
+                    LabelScan selected = null;
+                    yield return PickLabel(frame, scan.Choices, choice => selected = choice);
+                    if (selected == null)
+                    {
+                        dismissedPixels = frame?.Pixels;
+                        continue;
+                    }
+                    scan = selected;
+                }
 
                 if (scan == null || scan.Status == LabelScanStatus.Unreadable)
                 {
@@ -349,12 +383,118 @@ namespace InstallerAssistant.App
             }
         }
 
+        IEnumerator PickLabel(CameraFrame frame, LabelScan[] choices, Action<LabelScan> done)
+        {
+            LabelScan selected = null;
+            bool cancelled = false;
+            var panel = Img("Choose cable label", camRoot, null, Page, 0);
+            labelPicker = panel.rectTransform;
+            Stretch(labelPicker);
+            panel.raycastTarget = true;
+            var safe = UiKit.Rect("Safe", labelPicker);
+            ApplySafeArea(safe);
+            var close = RoundButton(safe, Icon.Cross, () => cancelled = true, TouchTarget);
+            Place((RectTransform)close.transform.parent, new Vector2(0, 1), new Vector2(Gutter + TouchTarget / 2, -90),
+                new Vector2(TouchTarget, TouchTarget));
+            close.gameObject.name = "Cancel label selection";
+            var heading = Txt(safe, "Choose a cable label", Body, Ink, Face.Semi, TextAlignmentOptions.Center);
+            Place(heading.rectTransform, new Vector2(.5f, 1), new Vector2(0, -90), new Vector2(680, 80));
+
+            const float footerGap = 24;
+            const float footerHeight = footerGap + TouchTarget;
+            float listHeight = Mathf.Min(choices.Length, 3) * (TouchTarget + 28f) + 12f;
+            var preview = UiKit.Rect("Frozen frame", safe);
+            Stretch(preview, Gutter, footerHeight, Gutter, 170);
+            var options = UiKit.Rect("Label options", safe);
+            options.anchorMin = Vector2.zero; options.anchorMax = Vector2.right;
+            options.pivot = new Vector2(.5f, 0);
+            options.offsetMin = new Vector2(0, footerHeight);
+            options.offsetMax = new Vector2(0, footerHeight + listHeight);
+            var list = Scroll(options, 0, 0);
+            if (list.TryGetComponent<VerticalLayoutGroup>(out var rows)) rows.padding.bottom = 24;
+            options.gameObject.SetActive(false);
+            string showLabels = "Show " + choices.Length + " labels";
+            TMP_Text toggleText = null;
+            var toggle = Btn(safe, showLabels, ButtonKind.Secondary, () =>
+            {
+                bool expanded = !options.gameObject.activeSelf;
+                options.gameObject.SetActive(expanded);
+                toggleText.text = expanded ? "Hide labels" : showLabels;
+                Stretch(preview, Gutter, footerHeight + (expanded ? listHeight : 0), Gutter, 170);
+            }, TouchTarget);
+            var footer = (RectTransform)toggle.transform;
+            footer.anchorMin = Vector2.zero; footer.anchorMax = Vector2.right;
+            footer.offsetMin = new Vector2(Gutter, footerGap);
+            footer.offsetMax = new Vector2(-Gutter, footerHeight);
+            toggleText = toggle.GetComponentInChildren<TMP_Text>();
+
+            labelPickerTexture = FrameTexture(frame);
+            RectTransform picture = null;
+            Vector2 right = Vector2.right, down = Vector2.down;
+            if (labelPickerTexture != null)
+            {
+                (view as ArCameraView)?.LabelPreviewAxes(frame.Id, out right, out down);
+                bool rotated = Mathf.Abs(right.y) > Mathf.Abs(right.x);
+                picture = UiKit.Rect("Picture", preview);
+                Stretch(picture);
+                var fit = picture.gameObject.AddComponent<AspectRatioFitter>();
+                fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                fit.aspectRatio = rotated ? (float)frame.Height / frame.Width : (float)frame.Width / frame.Height;
+                var raw = UiKit.Rect("Captured image", picture).gameObject.AddComponent<RawImage>();
+                raw.texture = labelPickerTexture;
+                raw.raycastTarget = false;
+                Stretch(raw.rectTransform);
+                raw.rectTransform.localEulerAngles = new Vector3(0, 0, Mathf.Atan2(right.y, right.x) * Mathf.Rad2Deg);
+                float mirror = Mathf.Sign(right.y * down.x - right.x * down.y);
+                // Compensate for the swapped fitted dimensions before rotating the texture.
+                raw.rectTransform.localScale = rotated
+                    ? new Vector3(1f / fit.aspectRatio, mirror * fit.aspectRatio, 1)
+                    : new Vector3(1, mirror, 1);
+            }
+            for (int i = 0; i < choices.Length; i++)
+            {
+                var choice = choices[i];
+                string number = (i + 1).ToString();
+                string text = number + "   " + choice.Label.Display + " · " + choice.Label.ControllerModule.Code;
+                if (choice.Label.End != CableEnd.Unknown) text += " · " + EndWord(choice.Label.End);
+                Btn(list, text, ButtonKind.Secondary, () => selected = choice, TouchTarget);
+                if (picture == null || choice.Corners.Length != 4) continue;
+                var a = choice.Corners[0]; var b = choice.Corners[2];
+                var p = new Vector2(.5f, .5f) + right * ((a.X + b.X) * .5f - .5f) + down * ((a.Y + b.Y) * .5f - .5f);
+                var badge = Img("Select label " + number, picture, sCircle, Accent, 0);
+                Place(badge.rectTransform, p, Vector2.zero, new Vector2(TouchTarget, TouchTarget));
+                MakeButton(badge, () => selected = choice);
+                var index = Txt(badge.rectTransform, number, Body, OnColour, Face.Semi, TextAlignmentOptions.Center);
+                Stretch(index.rectTransform);
+            }
+            while (!cancelled && selected == null) yield return null;
+            CloseLabelPicker();
+            done(cancelled ? null : selected);
+        }
+
+        void CloseLabelPicker()
+        {
+            if (labelPicker != null)
+            {
+                labelPicker.gameObject.SetActive(false);
+                Destroy(labelPicker.gameObject);
+                labelPicker = null;
+            }
+            if (labelPickerTexture != null) Destroy(labelPickerTexture);
+            labelPickerTexture = null;
+        }
+
         // A completed pair is evidence for its report, not the first end of a new check.
         // Pairing within this check keeps only the readings already accepted by this flow.
         void SelectCableForCheck(CableLabel label, bool pairing)
         {
             cable = label;
             if (pairing) return;
+            if (freshCableCheck)
+            {
+                current = CreateCable(cable);
+                return;
+            }
             current = CableFor(cable);
             records.TryGet(cable.Key, out record);
             records.TryGet(cable.Key, out ctrlRecord);
@@ -402,6 +542,13 @@ namespace InstallerAssistant.App
         {
             yield return ConfirmWires("Save " + EndWord(end) + " end");
             var now = DateTime.Now;
+            if (freshCableCheck)
+            {
+                if (records.TryGet(cable.Key, out CableRecord _) || records.TryGet(cable.Key, out ControllerRecord _))
+                    records.Forget(cable.Key);
+                cables[cable.Key] = current;
+                freshCableCheck = false;
+            }
             if (end == CableEnd.Device)
             {
                 record = new CableRecord(cable.AtEnd(CableEnd.Device), rule, (int[])readColours.Clone(), (bool[])readEdited.Clone(), now);
@@ -673,15 +820,17 @@ namespace InstallerAssistant.App
                 ImagePoint[] where = null;
                 ControllerReading controllerRead = null;
                 bool done = false;
+                bool controllerAr = end == CableEnd.Controller && rig != null;
                 var request = StartCoroutine(end == CableEnd.Controller
                     ? wires.ReadControllerEnd(rule, cable, frame, r => { controllerRead = r; where = r?.Positions; done = true; })
                     : wires.ReadDeviceEnd(rule, cable, frame, r => { where = r != null ? r.Positions : null; done = true; }));
                 float giveUp = Time.unscaledTime + 8f;
                 while (!done && Time.unscaledTime < giveUp && epoch == anchorEpoch && end == marksEnd &&
-                    camRoot != null && waitingForInstaller && !modalOpen) yield return null;
+                    camRoot != null && waitingForInstaller && !modalOpen &&
+                    (!controllerAr || visibilityVersion == rig.PinVisibilityVersion)) yield return null;
                 if (!done) StopCoroutine(request); // no overlapping old requests after a stall or end change
                 if (!done || where == null || epoch != anchorEpoch || end != marksEnd || camRoot == null ||
-                    !waitingForInstaller || modalOpen) continue;
+                    !waitingForInstaller || modalOpen || (controllerAr && visibilityVersion != rig.PinVisibilityVersion)) continue;
                 bool any = false;
                 recovering = rig != null && rig.PinsNeedConfirmation;
                 if (recovering)
@@ -1975,7 +2124,7 @@ namespace InstallerAssistant.App
         {
             var list = new List<string>();
             foreach (var c in cables.Values)
-                if (c != current && c.Label != null) list.Add(c.Label.ControllerModule.Code);
+                if (c.Label != null && c.Label.Key != current?.Label.Key) list.Add(c.Label.ControllerModule.Code);
             return list;
         }
 

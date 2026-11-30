@@ -123,6 +123,7 @@ namespace InstallerAssistant.AR
         Dictionary<string, Vector3> recoveryPoints;
         long recoveryFrame;
         double recoveryTime;
+        int recoveryVisibilityVersion;
         CameraFrame pinReferenceFrame;
         PinImageView initialPinImage;
         PinImageView missedPinImage;
@@ -133,6 +134,8 @@ namespace InstallerAssistant.AR
         readonly Dictionary<string, Vector3> pinImageCandidate = new Dictionary<string, Vector3>();
         readonly Dictionary<string, Vector3> pinImageObservation = new Dictionary<string, Vector3>();
         Pose pinReferencePose, pinImagePose;
+        float pinImagePitch;
+        bool controllerPinImage;
         bool pinImageUsable;
         double nextPinImage, lastPinImageTimestamp = -1, pinImageCandidateTime = -1, pinImageAcceptedAt = -1;
 
@@ -362,6 +365,14 @@ namespace InstallerAssistant.AR
             while (frameOrder.Count > KeepFrames) frames.Remove(frameOrder.Dequeue());
         }
 
+        internal bool TryGetFrameDisplay(long id, out Matrix4x4 transform)
+        {
+            transform = Matrix4x4.identity;
+            if (!frames.TryGetValue(id, out var frame) || !frame.HasDisplay) return false;
+            transform = frame.Display;
+            return true;
+        }
+
         // ================================================================== anchors
 
         /// <summary>
@@ -377,7 +388,7 @@ namespace InstallerAssistant.AR
             // Explicit reads already clear their old anchors before placing a replacement set.
             if (!TryRay(where, v, out p)) return;
             p.Key = key;
-            if (initialPinImage == null && key.StartsWith("terminal:") && frame.Pixels != null)
+            if (initialPinImage == null && IsPinKey(key) && frame.Pixels != null)
                 pinReferenceFrame = frame;
             Dictionary<string, Pending> batch;
             if (!pending.TryGetValue(frame.Id, out batch)) pending[frame.Id] = batch = new Dictionary<string, Pending>();
@@ -707,7 +718,6 @@ namespace InstallerAssistant.AR
         {
             Flush();
             position = Vector2.zero;
-            // Rechecking the row must never suppress a retained world anchor as it re-enters the camera view.
             if (root == null || !anchors.TryGetValue(key, out var a)) return false;
             Vector3 point = a.Point;
             if (pinImageUsable && pinImagePositions.TryGetValue(key, out var corrected))
@@ -785,16 +795,17 @@ namespace InstallerAssistant.AR
             foreach (var a in anchors.Values)
                 if (a.IsPin && !observed.ContainsKey(a.Key)) return false;
 
-            if (recoveryPoints != null && frame.Id != recoveryFrame && frame.Timestamp > recoveryTime &&
+            bool sameVisibility = end != CableEnd.Controller || recoveryVisibilityVersion == PinVisibilityVersion;
+            if (recoveryPoints != null && sameVisibility && frame.Id != recoveryFrame && frame.Timestamp > recoveryTime &&
                 frame.Timestamp - recoveryTime <= 6.0 && MatchesRow(recoveryPoints, observed, v, pixels, tolerance))
             {
                 Clear();
-                if (end == CableEnd.Device && frame.Pixels != null) pinReferenceFrame = frame;
+                if (frame.Pixels != null) pinReferenceFrame = frame;
                 Commit(frame.Id, v, observed);
                 records?.Begin("pinRecovery").Put("frame", frame.Id).Put("outcome", "reanchored").End();
                 return true;
             }
-            if (recoveryPoints == null || frame.Timestamp > recoveryTime)
+            if (recoveryPoints == null || !sameVisibility || frame.Timestamp > recoveryTime)
                 RememberRecoveryRow(pins, PitchOf(pins[0].Key) / spacing, frame.Id, frame.Timestamp);
             return true;
         }
@@ -805,6 +816,7 @@ namespace InstallerAssistant.AR
             foreach (var p in pins) recoveryPoints.Add(p.Key, p.World.GetPoint(depth * p.ViewDir.magnitude));
             recoveryFrame = frame;
             recoveryTime = capturedAt;
+            recoveryVisibilityVersion = PinVisibilityVersion;
         }
 
         bool MatchesRow(Dictionary<string, Vector3> expected, Dictionary<string, Pending> observed, FrameView v,
@@ -829,6 +841,8 @@ namespace InstallerAssistant.AR
                 pinImageReference.Add(pin.Key, root.InverseTransformPoint(pin.World.GetPoint(depth * pin.ViewDir.magnitude)));
             int height = view.H * PinImageWidth / view.W;
             if (height <= 0) return;
+            pinImagePitch = PitchOf(pins[0].Key);
+            controllerPinImage = pins[0].Key.StartsWith("pin:");
             pinReferencePose = CameraPoseInPinRoot(view.CameraToWorld);
             initialPinImage = BuildPinImageView(view, pinReferencePose, pinImageReference, (ix, iy) =>
             {
@@ -919,7 +933,8 @@ namespace InstallerAssistant.AR
 
         bool CanRememberPinImageView(Pose pose, PinImageView matched)
         {
-            return pinImageObservation.Count == 4 && additionalPinImages.Count < MaxAdditionalPinViews &&
+            int pinCount = controllerPinImage ? pinImageReference.Count : 4;
+            return pinImageObservation.Count == pinCount && additionalPinImages.Count < MaxAdditionalPinViews &&
                 Quaternion.Angle(pose.rotation, matched.Pose.rotation) <= MaxPinViewOverlapAngle &&
                 Quaternion.Angle(pose.rotation, initialPinImage.Pose.rotation) >= MinPinViewAngle &&
                 !additionalPinImages.Exists(image => Quaternion.Angle(pose.rotation, image.Pose.rotation) < MinPinViewAngle);
@@ -960,6 +975,12 @@ namespace InstallerAssistant.AR
             view.CameraToWorld = cam.cameraToWorldMatrix;
             view.Projection = projection;
             view.Display = display;
+            MatchPinImage(view, height, now);
+        }
+
+        void MatchPinImage(FrameView view, int height, double now)
+        {
+            if (initialPinImage == null) return;
             var pose = CameraPoseInPinRoot(view.CameraToWorld);
             var reference = PickPinImageView(pose);
             var localToCamera = view.CameraToWorld.inverse * root.localToWorldMatrix;
@@ -975,8 +996,17 @@ namespace InstallerAssistant.AR
             }
             if (!reference.Matcher.TryMatch(pinImageGray, PinImageWidth, height, reference.Predictions, out var offset))
             {
-                missedPinImage = reference;
-                return;
+                if (!(controllerPinImage && PinsNeedConfirmation))
+                {
+                    missedPinImage = reference;
+                    return;
+                }
+                nextPinImage += PinImageInterval;
+                if (!reference.Matcher.TryMatch(pinImageGray, PinImageWidth, height, reference.Predictions, out offset, recovering: true))
+                {
+                    missedPinImage = reference;
+                    return;
+                }
             }
             missedPinImage = null;
 
@@ -1020,7 +1050,7 @@ namespace InstallerAssistant.AR
         void ObservePinImage(Pose pose, double now)
         {
             if (pinImageObservation.Count != pinImageReference.Count || now <= pinImageCandidateTime) return;
-            float halfPitch = PitchOf("terminal:") * .5f;
+            float halfPitch = pinImagePitch * .5f;
             // The explicit read constrains appearance matching while still close to its tracked view.
             if (!PinsNeedConfirmation && NearPinPose(pose, pinReferencePose, PinReferenceDistance, PinReferenceAngle) &&
                 !PinImagePositionsAgree(pinImageObservation, pinImageReference, halfPitch))
@@ -1044,7 +1074,7 @@ namespace InstallerAssistant.AR
 
         bool CanUsePinImage(Pose pose)
         {
-            return pinImageAcceptedAt >= 0 && NearPinPose(pose, pinImagePose, 4 * PitchOf("terminal:"), PinImageHoldAngle);
+            return pinImageAcceptedAt >= 0 && NearPinPose(pose, pinImagePose, 4 * pinImagePitch, PinImageHoldAngle);
         }
 
         /// <summary>Called every frame: takes pending sightings, retries raycasts for points without depth,

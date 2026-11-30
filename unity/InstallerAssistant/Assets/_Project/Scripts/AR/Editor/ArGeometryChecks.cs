@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.Serialization;
 using InstallerAssistant.Detection;
+using InstallerAssistant.Labels;
 using InstallerAssistant.Verification;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -24,6 +25,9 @@ namespace InstallerAssistant.AR.Editor
             try
             {
                 CheckArAnchors();
+                CheckControllerReturn();
+                CheckControllerTexture(false);
+                CheckControllerTexture(true);
                 CheckIntrinsicsRays();
                 CheckFusion();
                 foreach (string line in PlaneTrackerChecks.Run()) { checks.Add(line); passed++; }   // the webcam view's tracker
@@ -137,16 +141,195 @@ namespace InstallerAssistant.AR.Editor
             UnityEngine.Object.DestroyImmediate(go);
         }
 
+        static void CheckControllerReturn()
+        {
+            var go = new GameObject("AR controller return", typeof(Camera), typeof(ArCameraView));
+            var camera = go.GetComponent<Camera>();
+            var owner = go.GetComponent<ArCameraView>();
+            var projection = Matrix4x4.Frustum(-.0225f, .0225f, -.05f, .05f, .05f, 20f);
+            camera.projectionMatrix = projection;
+            var display = Display(0, -1, -1, 0, 1, 1);
+            var visibility = typeof(ArRig).GetMethod("UpdatePinVisibility", Fields);
+            var observe = typeof(ArRig).GetMethod("ObserveRecoveryPins", Fields);
+            float pitch = owner.arControllerPinSpacingMm / 1000f;
+            var row = new ImagePoint[8];
+            var world = new Vector3[row.Length];
+            for (int i = 0; i < row.Length; i++)
+            {
+                world[i] = new Vector3((i - 3.5f) * pitch, 0, .35f);
+                Vector2 image = ImageOf(camera, display, world[i]);
+                row[i] = new ImagePoint(image.x, image.y);
+            }
+
+            var rig = Rig(owner, camera, display, projection);
+            for (int i = 0; i < row.Length; i++)
+                rig.Anchor(CameraKeys.Pin(i + 1), row[i], new CameraFrame { Id = 1, Timestamp = 1 });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out _), "controller first read shows the port");
+            visibility.Invoke(rig, new object[] { true });
+            camera.transform.rotation = Quaternion.Euler(0, 180, 0);
+            visibility.Invoke(rig, new object[] { true });
+            Assert(!rig.TryGetPosition(CameraKeys.Pin(1), out _), "controller out of frame hides the port");
+            camera.transform.rotation = Quaternion.identity;
+            visibility.Invoke(rig, new object[] { true });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out var returned) &&
+                PitchesOff(camera, returned, world[0], pitch) < .5f, "controller returns immediately before a server response");
+
+            var frame = new CameraFrame { Id = 2, Timestamp = 5 };
+            AddFrame(rig, frame.Id, camera, display, projection, null, 1920, 1080);
+            observe.Invoke(rig, new object[] { CableEnd.Controller, row, frame });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out var confirmed) &&
+                PitchesOff(camera, confirmed, world[0], pitch) < .5f, "one agreeing view restores the controller port");
+
+            // Simulate an anchor shift while AR tracking is unavailable.
+            visibility.Invoke(rig, new object[] { false });
+            var root = (Transform)typeof(ArRig).GetField("root", Fields).GetValue(rig);
+            root.position += Vector3.up * (3 * pitch);
+            visibility.Invoke(rig, new object[] { true });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out var displaced), "controller keeps projecting while obtaining a correction");
+            frame = new CameraFrame { Id = 3, Timestamp = 10 };
+            AddFrame(rig, frame.Id, camera, display, projection, null, 1920, 1080);
+            observe.Invoke(rig, new object[] { CableEnd.Controller, row, frame });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out var first) && first == displaced,
+                "one large displacement does not move the controller anchor");
+            observe.Invoke(rig, new object[] { CableEnd.Controller, row, frame });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out var repeated) && repeated == displaced,
+                "repeated frame cannot move the controller anchor");
+
+            visibility.Invoke(rig, new object[] { false });
+            visibility.Invoke(rig, new object[] { true });
+            frame = new CameraFrame { Id = 4, Timestamp = 11 };
+            AddFrame(rig, frame.Id, camera, display, projection, null, 1920, 1080);
+            observe.Invoke(rig, new object[] { CableEnd.Controller, row, frame });
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out var newer) && newer == displaced,
+                "new tracking interval cannot reuse the older correction");
+
+            frame = new CameraFrame { Id = 5, Timestamp = 12 };
+            AddFrame(rig, frame.Id, camera, display, projection, null, 1920, 1080);
+            observe.Invoke(rig, new object[] { CableEnd.Controller, row, frame });
+            float worst = 0;
+            bool allVisible = true;
+            for (int i = 0; i < row.Length; i++)
+            {
+                allVisible &= rig.TryGetPosition(CameraKeys.Pin(i + 1), out var position);
+                worst = Mathf.Max(worst, PitchesOff(camera, position, world[i], pitch));
+            }
+            Assert(allVisible && worst < .5f, "two consistent views restore 8 controller ports (max " + worst.ToString("F3") + " pitch)");
+
+            var reader = Rig(owner, camera, display, projection);
+            reader.Anchor(CameraKeys.Terminal(0), row[0], new CameraFrame { Id = 1 });
+            reader.Anchor(CameraKeys.Terminal(1), row[1], new CameraFrame { Id = 1 });
+            Assert(reader.TryGetPosition(CameraKeys.Terminal(0), out var readerBefore), "reader visible before loss");
+            visibility.Invoke(reader, new object[] { false });
+            visibility.Invoke(reader, new object[] { true });
+            Assert(reader.TryGetPosition(CameraKeys.Terminal(0), out var readerAfter), "reader remains immediately visible on return");
+            Near(readerAfter, readerBefore, "reader return keeps its projection");
+            rig.Clear();
+            reader.Clear();
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+
+        static void CheckControllerTexture(bool real)
+        {
+            const int w = 1920, h = 1080, width = 320, height = 180;
+            const int dx = 60, dy = -12;
+            var go = new GameObject("AR controller texture return", typeof(Camera), typeof(ArCameraView));
+            var camera = go.GetComponent<Camera>();
+            var display = Display(0, -1, -1, 0, 1, 1);
+            camera.projectionMatrix = Matrix4x4.Frustum(-.0225f, .0225f, -.05f, .05f, .05f, 20f);
+            var rig = Rig(go.GetComponent<ArCameraView>(), camera, display, camera.projectionMatrix);
+            var image = new byte[width * height];
+            var row = new ImagePoint[8];
+            string capture = Path.GetFullPath(Path.Combine(Application.dataPath,
+                "../../../data/live/2026-11-02-b/20261102-144620-780_controller_A1610.READER1_f165"));
+            if (real)
+            {
+                if (!File.Exists(capture + ".json") || !File.Exists(capture + ".jpg"))
+                {
+                    UnityEngine.Object.DestroyImmediate(go);
+                    return;
+                }
+                var texture = new Texture2D(2, 2);
+                texture.LoadImage(File.ReadAllBytes(capture + ".jpg"));
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                    image[y * width + x] = (byte)(255 * texture.GetPixelBilinear(1f - (x + .5f) / width, (y + .5f) / height).grayscale);
+                UnityEngine.Object.DestroyImmediate(texture);
+                var items = JsonUtility.FromJson<SavedFrame>(File.ReadAllText(capture + ".json")).response.items;
+                for (int i = 0; i < row.Length; i++) row[i] = new ImagePoint(1 - items[i].x, 1 - items[i].y);
+            }
+            else
+            {
+                new System.Random(222).NextBytes(image);
+                for (int i = 0; i < row.Length; i++) row[i] = new ImagePoint(.4f + i * .016f, .5f);
+            }
+            var frame = new CameraFrame { Id = 1, Timestamp = 1, Width = w, Height = h, Format = FramePixels.Rgba32,
+                Pixels = new byte[w * h * 4] };
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int pixel = ((h - 1 - y) * w + x) * 4;
+                frame.Pixels[pixel] = frame.Pixels[pixel + 1] = frame.Pixels[pixel + 2] = image[(y / 6) * width + x / 6];
+            }
+            for (int i = 0; i < row.Length; i++) rig.Anchor(CameraKeys.Pin(i + 1), row[i], frame);
+            Assert(rig.TryGetPosition(CameraKeys.Pin(1), out _), "textured controller first read shows the port");
+            var vis = typeof(ArRig).GetMethod("UpdatePinVisibility", Fields);
+            vis.Invoke(rig, new object[] { false });
+            vis.Invoke(rig, new object[] { true });
+
+            var cache = (System.Collections.IDictionary)typeof(ArRig).GetField("frames", Fields).GetValue(rig);
+            var match = typeof(ArRig).GetMethod("MatchPinImage", Fields);
+            var canUse = typeof(ArRig).GetMethod("CanUsePinImage", Fields);
+            var pose = typeof(ArRig).GetField("pinReferencePose", Fields).GetValue(rig);
+            var shifted = new byte[image.Length];
+            for (int y = -dy; y < height; y++) Array.Copy(image, y * width, shifted, (y + dy) * width + dx, width - dx);
+            var repeated = (byte[])shifted.Clone();
+            // Copy the same terminal texture to another location in the wide search window.
+            for (int y = -dy; y < height; y++) Array.Copy(image, y * width + 85, repeated, (y + dy) * width + 15, 115);
+            Set(rig, "pinImageGray", repeated);
+            match.Invoke(rig, new[] { cache[1L], (object)height, 4.0 });
+            match.Invoke(rig, new[] { cache[1L], (object)height, 4.25 });
+            Assert(!(bool)canUse.Invoke(rig, new[] { pose }), "ambiguous texture cannot move the controller ports");
+            Set(rig, "pinImageGray", new byte[image.Length]);
+            match.Invoke(rig, new[] { cache[1L], (object)height, 5.0 });
+            match.Invoke(rig, new[] { cache[1L], (object)height, 5.13 });
+            Assert(!(bool)canUse.Invoke(rig, new[] { pose }), "blank return cannot move the controller ports");
+            Set(rig, "pinImageGray", shifted);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            match.Invoke(rig, new[] { cache[1L], (object)height, 6.0 });
+            Assert(!(bool)canUse.Invoke(rig, new[] { pose }), "single texture match cannot move the controller ports");
+            match.Invoke(rig, new[] { cache[1L], (object)height, 6.25 });
+            watch.Stop();
+            bool usable = (bool)canUse.Invoke(rig, new[] { pose });
+            Assert(usable, "two local controller texture matches without a server response");
+            Set(rig, "pinImageUsable", usable);
+            float worst = 0;
+            for (int i = 0; i < row.Length; i++)
+            {
+                var expected = new Vector2(row[i].X + (float)dx / width, row[i].Y + (float)dy / height);
+                CameraImageGeometry.TryViewport(expected, display, out var vp);
+                Assert(rig.TryGetPosition(CameraKeys.Pin(i + 1), out var actual), "corrected controller port visible " + i);
+                var gap = new Vector2(row[1].X - row[0].X, row[1].Y - row[0].Y).magnitude;
+                worst = Mathf.Max(worst, Vector2.Distance(actual, new Vector2(vp.x, 1 - vp.y)) / gap);
+            }
+            Assert(worst < .5f, (real ? "recorded" : "synthetic") + " controller texture return within half a pitch" +
+                " (max " + worst.ToString("F3") + ", two searches " + watch.Elapsed.TotalMilliseconds.ToString("F1") + " ms)");
+            rig.Clear();
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+
         // Set up only the frame cache and camera of the actual ArRig; no AR subsystem or raycast is substituted.
         static ArRig Rig(ArCameraView owner, Camera camera, Matrix4x4 display, Matrix4x4 projection)
         {
             var rig = (ArRig)FormatterServices.GetUninitializedObject(typeof(ArRig));
             Set(rig, "owner", owner); Set(rig, "cam", camera);
-            foreach (string name in new[] { "frames", "frameOrder", "anchors", "pending", "lastRejected", "hits" })
+            foreach (string name in new[] { "frames", "frameOrder", "anchors", "pending", "lastRejected", "hits",
+                "pinImageReference", "pinImagePositions", "pinImageCandidate", "pinImageObservation", "additionalPinImages" })
             {
                 FieldInfo f = typeof(ArRig).GetField(name, Fields);
                 f.SetValue(rig, Activator.CreateInstance(f.FieldType));
             }
+            Set(rig, "pinImageAcceptedAt", -1.0);
+            Set(rig, "pinImageCandidateTime", -1.0);
             Type type = typeof(ArRig).GetNestedType("FrameView", BindingFlags.NonPublic);
             object view = Activator.CreateInstance(type);
             type.GetField("CameraToWorld").SetValue(view, camera.cameraToWorldMatrix);

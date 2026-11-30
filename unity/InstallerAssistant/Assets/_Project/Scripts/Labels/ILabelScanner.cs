@@ -15,6 +15,8 @@ namespace InstallerAssistant.Labels
         public ImagePoint[] Corners = new ImagePoint[0];
         /// <summary>Id of the camera frame the label was found in (0 = unknown).</summary>
         public long FrameId;
+        /// <summary>Distinct cable labels decoded in the same frame, when there is a choice.</summary>
+        public LabelScan[] Choices;
     }
 
     /// <summary>

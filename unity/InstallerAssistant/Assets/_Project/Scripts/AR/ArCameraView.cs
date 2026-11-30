@@ -203,6 +203,23 @@ namespace InstallerAssistant.AR
         internal void ToggleTorch() => ar?.ToggleTorch();
         internal void TurnTorchOff() => ar?.TurnTorchOff();
 
+        internal void LabelPreviewAxes(long frameId, out Vector2 right, out Vector2 down)
+        {
+            right = Vector2.right;
+            down = Vector2.down;
+            if (ar != null && ar.TryGetFrameDisplay(frameId, out var display) &&
+                CameraImageGeometry.QuarterTurn(display, out int xx, out int xy, out int yx, out int yy))
+            {
+                right = new Vector2(xx, yx);
+                down = new Vector2(xy, yy);
+            }
+            else if (ar == null && imageRT != null)
+            {
+                right = imageRT.localRotation * Vector3.right;
+                down = imageRT.localRotation * (image.uvRect.height < 0 ? Vector3.up : Vector3.down);
+            }
+        }
+
         void OnApplicationPause(bool paused)
         {
             if (paused) TurnTorchOff();
