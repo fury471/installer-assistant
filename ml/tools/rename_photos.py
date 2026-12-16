@@ -1,7 +1,7 @@
 """Give every session photo a name that says what is in it.
 
 The phone names photos by time (IMG_20261022_165716.jpg). This script turns them into
-names like  s1_ctrl_c05_flash_tilt.jpg  using two facts:
+names like  s1_ctrl_c05_flash_tilt.jpg  using three facts:
   1. slates.csv says which slate photo starts which row (C01, R03, U1, ...).
   2. The check sheet order is: room front, room tilt, flash front, flash tilt.
      So the 1st and 3rd photo of a row are "front", the 2nd and 4th are "tilt".

@@ -14,39 +14,19 @@ using UnityEngine.Android;
 namespace InstallerAssistant.AR
 {
     /// <summary>
-    /// The live camera view. Owner: package B (AR runtime).
+    /// Live camera view implementing ICameraView. Owner: package B (AR runtime).
     ///
-    /// On the phone (arCamera on): the AR camera, ArRig (stage 1 below, built at run time). Marks are world anchors and
-    /// stay on the pins while the phone moves.
+    /// On Android (with arCamera enabled): delegates to ArRig (AR Foundation / ARCore), acquiring async RGBA32 CPU
+    /// frames, casting rays via CPU-image intrinsics + display quarter-turn, fusing multi-view pin positions under an
+    /// ARCore anchor (AnchorFusion), and refining/recovering local placement with ArPinImageMatcher.
     ///
-    /// In the Editor, or with arCamera off (stage 0): a webcam fallback. It shows a WebCamTexture full screen and hands
-    /// its pixels to the readers as RGBA32 frames. There is no AR pose here, so the marks are kept on the pins in
-    /// the image itself: PlaneTracker follows the picture from one camera image to the next (corners, pyramidal
-    /// Lucas-Kanade, a robust affine fit), every anchor moves with it, and an anchor set from a frame that was read
-    /// a moment ago is first carried to now. When the picture cannot be followed (blur, the board left the image)
-    /// the marks are hidden until the next read, never left where they were. Enough to run the whole live flow
-    /// with a laptop camera, or a phone as the laptop's camera, and the service.
-    ///
-    /// Stage 1 (ArRig.cs), the AR Foundation 6.5 camera, keeping this class's public behaviour.
-    ///   Frames    ARCameraManager.TryAcquireLatestCpuImage(out XRCpuImage img); img.Convert(new
-    ///             XRCpuImage.ConversionParams(img, TextureFormat.RGBA32, XRCpuImage.Transformation.MirrorX), buffer)
-    ///             gives RGBA32 in Unity's bottom-up order (what CameraFrame expects). Dispose the image.
-    ///             Intrinsics: ARCameraManager.TryGetIntrinsics(out XRCameraIntrinsics k) → fx fy cx cy (pixels).
-    ///             Pose: the AR camera's localToWorldMatrix, column-major.
-    ///   Display   An ARCameraBackground on the AR camera draws the feed: return SeeThrough = true, so the app keeps
-    ///             its check screen transparent. ARCameraManager.frameReceived gives displayMatrix, which maps image
-    ///             coordinates to the screen (portrait rotation, crop).
-    ///   Anchor    image point → screen point (displayMatrix) → ARRaycastManager.Raycast(screenPoint, hits,
-    ///             TrackableType.PlaneWithinPolygon | TrackableType.FeaturePoint) → keep the world point (or an ARAnchor
-    ///             from ARAnchorManager). The controller board is a vertical plane: enable vertical plane detection.
-    ///   Position  every frame, Camera.WorldToViewportPoint of the stored world point → (x, 1 - y); false when behind
-    ///             the camera or outside the screen.
-    ///   Snapshot  copy the converted CPU image into a Texture2D.
-    /// Keep the webcam path as the Editor fallback (AR Foundation's XR Simulation is the other option).
+    /// In the Unity Editor (or with arCamera disabled): uses a WebCamTexture fallback and tracks anchors in image
+    /// space between reads using PlaneTracker (Shi-Tomasi corners, pyramidal Lucas-Kanade optical flow, RANSAC affine),
+    /// hiding marks if tracking is lost until the next read restores them.
     /// </summary>
     public sealed class ArCameraView : MonoBehaviour, ICameraView
     {
-        [Tooltip("Use a webcam when no AR camera is set up (stage 0; also the Editor fallback).")]
+        [Tooltip("Use a webcam when AR is disabled or unavailable (including in the Unity Editor).")]
         public bool webcamFallback = true;
         [Tooltip("Webcam name; empty = the first back-facing camera, else the first camera.")]
         public string webcamName = "";
@@ -71,7 +51,7 @@ namespace InstallerAssistant.AR
         public float arDevicePinSpacingMm = 5.8f;
         [Tooltip("Cast each mark's ray from the CPU image's own intrinsics (the image the reader saw), taking only the quarter-turn from the display transform. Off = the display transform alone, which assumes the CPU image and the screen texture share one field of view.")]
         public bool arIntrinsicsRays = true;
-        [Tooltip("Fuse every read of the same end: each pin is triangulated from all the views it was read in, with the pin-spacing depth as a weak prior. Off = each read replaces the marks (the 2 Nov behaviour).")]
+        [Tooltip("Fuse every read of the same end: each pin is triangulated from all the views it was read in, with the pin-spacing depth as a weak prior. Off = each read replaces the previous marks.")]
         public bool arFuseReads = true;
         [Tooltip("Hold the marks with an ARCore anchor, so ARCore's map corrections move them with the board.")]
         public bool arHoldWithArAnchor = true;

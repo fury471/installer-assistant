@@ -1,7 +1,6 @@
 """Metrics for the perception evaluation (report: accuracy test).
 
 colour accuracy and confusion matrix   per terminal, over terminals that carry a wire or should be empty
-decode rate                            labels found / labels shown
 position error                         distance between predicted and annotated terminal, in image widths
 module occupancy accuracy              zone survey: does each module hold wires, reader vs annotation
 trace coverage / accuracy              bundle check: share of wires traced to a cable, and how often rightly

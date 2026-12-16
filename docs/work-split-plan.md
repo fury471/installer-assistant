@@ -90,11 +90,11 @@ Run perception as a small Python service on a laptop on the same Wi-Fi, with one
 
 **Pipeline per end** (one `POST /read` with the frame, the end and the module the label names; at the controller also the other modules to survey):
 
-1. **Label.** Decode the QR code (ISO/IEC 18004) and return its corners. In Unity this can stay on the phone with ZXing.Net, since it needs no model.
+1. **Label.** Decode the QR code (ISO/IEC 18004:2024) and return its corners. In Unity this runs on the phone with ZXing.Net, since it needs no model.
 2. **Locate the terminals.** Match the frame to a reference photo (the whole A1610 board with every module's pins marked, and the A4020-E terminal row) with ORB features (Rublee et al., 2011) and a RANSAC homography (Fischler & Bolles, 1981; Hartley & Zisserman, 2004). The known pin layout from `AxisCatalog` is then projected into the frame, giving every terminal's position. Fallback: two taps on the end pins, as the Wizard of Oz's calibration already does.
 3. **Trace each wire back to the label.** Find every QR label in the frame, grow a region from each terminal over the wire's colour (seeded region growing; Adams & Bischof, 1994) and see which label it reaches: this cable, another cable, or unknown (`tracing.py`, the baseline). Next steps: centre lines with crossing resolution (Zhang & Suen, 1984; Choi et al., 2023), then learned wire instance segmentation (Caporali et al., 2022).
 4. **Survey the other modules.** The same board homography places Reader 2 and Door 1 too; report whether each is in view and which pins hold a wire, for the zone check. Reader 1 and Reader 2 have the same shape, so their place on the board and their housing colour (blue, green) tell them apart.
-5. **Read the colours.** Crop a short strip of wire beside each terminal. Baseline: grey-world white balance (Buchsbaum, 1980), then the nearest of the 8 wire colours in CIELAB, with the margin to the second-nearest as the raw confidence. Second path: a vision-language model on the crops, not the whole frame, because these models miss fine visual detail in full scenes (Tong et al., 2024).
+5. **Read the colours.** Crop a short strip of wire beside each terminal. Baseline: grey-world white balance (Buchsbaum, 1980), then the nearest of the 8 wire colours in CIELAB, with the margin to the second-nearest as the raw confidence. Second path: a vision-language model on focused crops rather than full scenes — multimodal LLMs show systematic visual shortcomings, including on colour and appearance (Tong et al., 2024), so cropping restricts the model to the wires.
 6. **Calibrate confidence.** Fit temperature scaling on held-out data (Guo et al., 2017) so that 0.80 means about 80 % correct. Only then does the amber threshold mean what the UI says it means.
 7. **Second opinion.** A separate model call that sees both ends' crops and the pairing rule, never the rule check's answer, as layer 3 of the verdict design.
 
@@ -186,7 +186,7 @@ Design rationale for the frozen blueprint: `docs/design-rationale.md`. Run and c
 - Guo, C., Pleiss, G., Sun, Y., & Weinberger, K. Q. (2017). On calibration of modern neural networks. *Proc. ICML 2017*.
 - Hart, S. G., & Staveland, L. E. (1988). Development of NASA-TLX (Task Load Index). *Advances in Psychology*, 52, 139–183.
 - Hartley, R., & Zisserman, A. (2004). *Multiple View Geometry in Computer Vision* (2nd ed.). Cambridge University Press.
-- ISO/IEC 18004:2015. Information technology – Automatic identification and data capture techniques – QR Code bar code symbology specification.
+- ISO/IEC 18004:2024. Information technology – Automatic identification and data capture techniques – QR code bar code symbology specification.
 - Martin, R. C. (2017). *Clean Architecture*. Prentice Hall.
 - Rublee, E., Rabaud, V., Konolige, K., & Bradski, G. (2011). ORB: An efficient alternative to SIFT or SURF. *Proc. ICCV 2011*, 2564–2571.
 - Tong, S., Liu, Z., Zhai, Y., Ma, Y., LeCun, Y., & Xie, S. (2024). Eyes wide shut? Exploring the visual shortcomings of multimodal LLMs. *Proc. CVPR 2024*.

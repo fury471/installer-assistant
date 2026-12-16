@@ -9,6 +9,9 @@ dummy-elsewhere puts the cable in the first other module, to try the zone check 
 dummy-tangled traces the wire on pin 2 to another cable, to try the bundle check ("the wire on 12V is from another cable").
 Live frames: set IA_SAVE_FRAMES to a folder (e.g. data/live/2026-10-31) to save every frame the app sends with the
 request and the answer (frame_log.py); ml/tools/review_frames.py draws the answers onto them.
+Second opinion (/compare): when IA_READER=classical and IA_BAILIAN_KEY_CSV is set, delegates to second_opinion.py;
+otherwise returns second_opinion_not_configured so the app falls back to rules-only verdicts.
+Zone survey confidence threshold: IA_SURVEY_SURE (default 0.8).
 """
 import os
 import time

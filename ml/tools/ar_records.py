@@ -126,7 +126,7 @@ def block(values):
 
 
 def frame_files(folder: Path):
-    """Saved service frames by frame id: (time, jpg path, json path)."""
+    """Saved service frames by frame id: list of (time, jpg path)."""
     out = {}
     for j in folder.glob("*.json"):
         m = re.search(r"_f(\d+)$", j.stem)

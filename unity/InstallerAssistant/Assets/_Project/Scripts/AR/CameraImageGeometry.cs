@@ -3,9 +3,11 @@ using UnityEngine;
 
 namespace InstallerAssistant.AR
 {
-    /// <summary>Image coordinates are top-left, as returned by perception; viewports are Unity's bottom-left.
-    /// Invert the same row-vector transform that ARCoreBackground.shader uses to sample the camera image.
-    /// Intrinsics describe the sensor, not the portrait display, and cannot replace this rotation/crop.</summary>
+    /// <summary>
+    /// Maps top-left normalised image coordinates (returned by perception) to Unity viewports and 3D camera rays:
+    /// display-matrix inverse (matching ARCoreBackground.shader), CPU-image intrinsics rays with quarter-turn
+    /// alignment (TryIntrinsicsRay / TryIntrinsicsImage / QuarterTurn), and webcam viewport mapping (TryWebcamViewport).
+    /// </summary>
     public static class CameraImageGeometry
     {
         public static bool TryViewport(Vector2 image, Matrix4x4 display, out Vector2 viewport)

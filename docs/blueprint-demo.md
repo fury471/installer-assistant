@@ -4,7 +4,7 @@ The app (`Scripts/App`) runs in Wizard-of-Oz mode on bench photos: its flow, scr
 
 This mode is the user-study fallback, the demo for Axis, and the reference the live parts are tested against.
 
-Design rationale for the report: see the "Installer Assistant – MVP Blueprint" doc.
+Design rationale for the report: see `docs/design-rationale.md`.
 
 ## Run it
 
@@ -48,7 +48,8 @@ Scripts/
   App/            InstallerApp.cs (state, start-up, operator API), .Pages.cs (Home, Reports, Settings, report),
                   .Check.cs (scan, zone, record, walk, pair, verdict, fix), Composition.cs (which services),
                   Services.cs (ServiceSet, OverlayStyle, IServiceSource, IStudyOperator)        ← C
-  AR/             ICameraView (contract), ArCameraView (live: webcam now, AR Foundation next)    ← B
+  AR/             ICameraView (contract), ArCameraView, ArRig (ARCore), AnchorFusion,
+                  ArPinImageMatcher, CameraImageGeometry, PlaneTracker (webcam), ArRecords       ← B
   Labels/         CableLabel (shared), ILabelScanner (contract), QrLabelScanner (live)           ← A
   Detection/      CameraFrame, IWireReader (contracts), PerceptionClient, PerceptionWireReader,
                   PerceptionTestBench (live)                                                     ← A
@@ -90,10 +91,10 @@ Each scripted service has a live counterpart behind the same contract; `App/Comp
 
 | Contract | Owner | Wizard of Oz | Live |
 | --- | --- | --- | --- |
-| `ICameraView` | B · AR runtime | `PhotoCameraView`: the photo of the end, frames without pixels | `ArCameraView`: webcam now; ARCore CPU image, intrinsics, pose and world anchors next |
-| `ILabelScanner.Scan(frame)` | A · Perception and AI | `WozLabelScanner`: the layout's label and its corners | `QrLabelScanner`: ZXing.Net on the frame |
+| `ICameraView` | B · AR runtime | `PhotoCameraView`: the photo of the end, frames without pixels | `ArCameraView`: ARCore (`ArRig` + `AnchorFusion` + `ArPinImageMatcher`) on Android, webcam + `PlaneTracker` in the Editor |
+| `ILabelScanner.Scan(frame)` | A · Perception and AI | `WozLabelScanner`: the layout's label and its corners | `QrLabelScanner`: ZXing.Net worker-thread QR decoder (single & multi-QR) |
 | `IWireReader.Read…End(rule, frame)` | A · Perception and AI | `WozWireReader`: the layout's colours and points; no survey of other modules and no traces, so no zone or bundle check | `PerceptionWireReader` → `ml/perception_service` `/read`, with the survey of the other modules (`other_blocks`) for the zone check and a trace per wire for the bundle check |
-| `ISecondOpinion.Compare(record, deviceFrame, controllerFrame)` | A · Perception and AI | `WozSecondOpinion`: disagrees once | `PerceptionSecondOpinion` → `/compare` |
+| `ISecondOpinion.Compare(record, deviceFrame, controllerFrame)` | A · Perception and AI | `WozSecondOpinion`: disagrees once | `PerceptionSecondOpinion` → `/compare` (opt-in VLM via `IA_BAILIAN_KEY_CSV`, rules-only fallback when unconfigured) |
 | `IRecordStore` | C · App and records | `InMemoryRecordStore` | `JsonRecordStore` |
 
 The contracts are frozen: change one only with a pull request all three approve.

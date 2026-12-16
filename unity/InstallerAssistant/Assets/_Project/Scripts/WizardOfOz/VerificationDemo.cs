@@ -2,7 +2,8 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Wizard-of-Oz demo of an AR wiring-verification view for the AXIS A1610 door controller.
+/// Legacy unused standalone IMGUI Wizard-of-Oz prototype (superseded by InstallerApp + WizardOfOzRig).
+/// Not referenced by App.unity or Blueprint_Demo.unity; kept for historical reference.
 ///
 /// SETUP (2 minutes):
 ///   1. Take a straight-on photo of the opened A1610 (with the reader wired in) and drag it into Assets.

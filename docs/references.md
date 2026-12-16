@@ -5,18 +5,19 @@ Every reference cited in `docs/design-rationale.md`, `docs/work-split-plan.md`, 
 **Check column:**
 - **online** means the citation details and the claim were checked against the source or a publisher/library page on 20 Oct 2026.
 - **standard** means a classic whose citation details match the standard published record; the claim is the paper's well-known central finding. It was not re-opened online on 20 Oct.
-- **⚠** means something needs fixing; the note says what.
 
-## Issues to fix in the docs
+## Citation audit log (resolved)
 
-1. **Henderson & Feiner (2011) is cited for something the study did not find.** The design rationale says AR "reduces errors in assembly and maintenance" and "reduced errors versus paper" citing Tang et al. (2003) and Henderson & Feiner (2011). Henderson & Feiner compared AR with a head-worn display without tracking and with an LCD (an improved version of laptop documentation), not paper. AR let mechanics **locate tasks faster** (about half the LCD time) and with **less head and neck movement**; errors were very few in every condition and no effect of display condition was found (Henderson's 2011 dissertation, §1.2.1). Only Tang et al. (2003) supports "fewer errors", in a comparison that included a printed manual. Suggested wording: *"Overlaying instructions on the work pieces reduced the assembly error rate by 82 % and lowered mental effort, in a comparison with a printed manual and with instructions on a monitor and on a head-mounted display (Tang et al., 2003); in vehicle maintenance, AR let mechanics locate tasks faster and with less head movement than an LCD manual (Henderson & Feiner, 2011)."*
-2. **Tong et al. (2024) is stretched.** The plan says vision-language models "miss fine visual detail in full scenes". The paper shows *systematic visual shortcomings* of multimodal LLMs on nine basic visual patterns, one of which is *colour and appearance*. It does not test cropping or small regions. Suggested wording: *"multimodal LLMs show systematic visual shortcomings, including on colour and appearance (Tong et al., 2024); we send crops so that the model looks only at the wires, and we measure whether this helps."*
-3. **ISO/IEC 18004:2015 has been replaced** by ISO/IEC 18004:2024 (in force since 15 Aug 2024). Cite the 2024 edition.
-4. **Allegion does not state "black".** The design rationale calls the Wiegand pigtail scheme "red/black/green/white (Allegion knowledge base)". The Allegion page's text gives red = power, green = D0, white = D1 and pink/tan = RS-485 (OSDP); it says only that ground and shield go to ground, without a colour in the text. Write "red, green and white" or find a source for black.
-5. **SUS has no reference in the design rationale.** The rationale measures SUS but only the work-split plan lists Brooke (1996). Add it.
-6. **"Spatial contiguity" is not Chandler & Sweller's term** (it comes from Mayer's multimedia principles). Chandler & Sweller (1991) support *split attention*; keep that word.
-7. **Hoober (2013):** the author later said his thumb-reach diagrams in this article were inaccurate. Use the article only for how people hold phones (49 % one-handed, 36 % cradled, 15 % two-handed).
-8. **Missing details:** add pages and DOI to Tang et al. (2003) and Henderson & Feiner (2011) (below). mBEST's volume and pages could not be confirmed online; keep the DOI only.
+All eight citation accuracy issues originally flagged during the 20 Oct 2026 audit have been applied to `docs/design-rationale.md` and `docs/work-split-plan.md`:
+
+1. **Henderson & Feiner (2011):** Wording updated to report faster task localisation and reduced head movement vs. an LCD manual (not fewer errors vs. paper; Tang et al., 2003 supports the 82 % error reduction).
+2. **Tong et al. (2024):** Wording narrowed to systematic visual shortcomings of multimodal LLMs (including colour and appearance).
+3. **ISO/IEC 18004:** Updated to the current **ISO/IEC 18004:2024** edition.
+4. **Allegion knowledge base:** Removed "black" from the cited Wiegand pigtail colours (text lists red, green, white, and pink/tan RS-485).
+5. **Brooke (1996):** Added to `docs/design-rationale.md` for SUS.
+6. **Chandler & Sweller (1991):** Kept *split attention* and removed *spatial contiguity*.
+7. **Hoober (2013):** Cited for observed mobile grip distributions (49 % one-handed, 36 % cradled, 15 % two-handed) rather than thumb-reach diagrams.
+8. **Publication details:** Added pages and DOIs for Tang et al. (2003) and Henderson & Feiner (2011); kept DOI-only for mBEST (Choi et al., 2023).
 
 ## Axis documents, standards and industry sources
 

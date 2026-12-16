@@ -8,11 +8,11 @@ using UnityEngine;
 namespace InstallerAssistant.Records
 {
     /// <summary>
-    /// Both ends of every cable, kept in one JSON file on the phone, so the other end can be scanned on another
-    /// day or after the app was closed. Owner: package C (App, records and UI).
+    /// Persists both ends of each cable in one JSON file (atomic write-then-rename) so checks can resume across
+    /// sessions. Owner: package C (App, records and UI).
     ///
-    /// Works now. Next steps for C: one file per site (from a site QR code or a setting), the end snapshots as
-    /// JPEG files next to it, and an export of the report (CSV/PDF) with the session log.
+    /// CSV session-log export lives in InstallerApp.Pages.cs; future work includes per-site files, persisted
+    /// JPEG snapshots, and PDF report export.
     /// </summary>
     public sealed class JsonRecordStore : IRecordStore
     {

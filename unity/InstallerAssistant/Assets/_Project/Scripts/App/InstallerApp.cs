@@ -44,7 +44,7 @@ namespace InstallerAssistant.App
         public string perceptionUrl = "http://localhost:8000";
         [Tooltip("Records file in Application.persistentDataPath.")]
         public string recordsFile = "installer-assistant-records.json";
-        [Tooltip("Test only: the live label scanner \"finds\" this label every time, e.g. IA|C01|D1|A1610.READER1|A4020E (no end: the app asks which end).\nLets you run the live flow before QR decoding works. Leave empty for real scanning.")]
+        [Tooltip("Test only: overrides live QR scanning with a fixed payload, e.g. IA|C01|D1|A1610.READER1|A4020E (omit the end to be asked). Leave empty for real QR scanning.")]
         public string testLabel = "";
         [Tooltip("Live cameras: while the marks are shown, read the same end again every few seconds and use only the positions, so the marks stay on the terminals (AR: each pin triangulated from several views; webcam: the tracker corrected). Colours and verdicts are not changed.")]
         public bool keepMarksAligned = true;
@@ -52,8 +52,9 @@ namespace InstallerAssistant.App
         [Range(1f, 10f)] public float alignEverySeconds = 3f;
         [Tooltip("The quiet re-reads start Align Every Seconds apart and double their spacing each time the marks are confirmed, up to this many seconds. Each read costs the service 0.5 to 3 s of processor time.")]
         [Range(3f, 60f)] public float alignMaxSeconds = 12f;
-        [Tooltip("Live cameras: a read uses the sharpest of this many frames taken over Burst Seconds (1 = the frame of the moment, as before).")]
+        [Tooltip("Live cameras: a read uses the sharpest of this many frames taken over Burst Seconds (1 = single frame, no burst).")]
         [Range(1, 8)] public int burstFrames = 5;
+        [Tooltip("Duration over which Burst Frames are sampled (seconds).")]
         [Range(0.1f, 1.5f)] public float burstSeconds = 0.5f;
 
         [Header("Look")]

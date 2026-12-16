@@ -7,7 +7,7 @@ Then:
 
 It shrinks the photo to 1920 px (the agreed camera size), sends a /read request with the label's module, the other
 modules (zone survey) and the label (bundle check), prints every pin, and saves data\\send_frame\\<photo>.jpg with a
-ring per pin in the colour the service read (white = no wire, grey = not found). If the photo is annotated, the
+ring per pin in the colour the service read (white = no wire; pins not found are omitted). If the photo is annotated, the
 table also shows the true colour.
 """
 import base64

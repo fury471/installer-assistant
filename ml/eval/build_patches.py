@@ -4,7 +4,7 @@
 
 Writes data/patches/<session>/<photo>__<module>__<pin>.png (the pin window plus MARGIN pixels on every side, which
 training uses to shift and turn patches) and data/patches/<session>/labels.csv with
-photo, row, light, view, module, pin, colour (-1 = no wire), cable, located, file.
+photo, row, light, view, module, pin, name, colour (-1 = no wire), cable, unclear, located, margin, reference_index, file.
 Patches come from locate()'s own result (not from the annotation), so they look exactly like what the service sees.
 """
 import argparse

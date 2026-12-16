@@ -14,15 +14,15 @@ using UnityEngine.XR.ARSubsystems;
 namespace InstallerAssistant.AR
 {
     /// <summary>
-    /// The AR camera on the phone (stage 1 of ArCameraView; package B). Built at run time, so no scene has to change:
+    /// The AR camera rig on Android (package B). Built at run time, so no scene has to change:
     /// an ARSession, and an XR Origin that takes over the scene's Main Camera with ARCameraManager (the feed and the
     /// CPU images the readers get), ARCameraBackground (draws the feed behind the UI), a TrackedPoseDriver (the phone's
     /// pose), ARRaycastManager, ARPlaneManager, ARPointCloudManager (surfaces for the label) and ARAnchorManager.
     ///
-    /// Frames   the latest CPU image converted to RGBA32 in Unity's bottom-up order (MirrorX), the camera
-    ///          configuration with the largest image up to maxImageWidth (the service works at 1920), auto-focus on.
-    ///          For each frame handed out, the camera pose, projection, display matrix and intrinsics of that moment
-    ///          are kept, because a reading comes back 1 to 3 s later, when the phone has moved.
+    /// Frames   the latest CPU image converted asynchronously (ConvertAsync) to RGBA32 in Unity's bottom-up order
+    ///          (MirrorX), using the largest camera configuration up to maxImageWidth (1920), with auto-focus on.
+    ///          For each frame handed out, acquisition-time pose, projection, display matrix and intrinsics are kept,
+    ///          because a reading comes back 1 to 3 s later, when the phone has moved.
     /// Ray      image point -> camera ray from the CPU image's intrinsics, with only the quarter-turn taken from the
     ///          display transform (CameraImageGeometry.TryIntrinsicsRay). The display transform maps the screen to
     ///          the GPU texture, whose field of view may differ from the CPU image's; the old display-only ray is
@@ -36,7 +36,9 @@ namespace InstallerAssistant.AR
     ///          not fused, so a bad read cannot pull the marks off; a new explicit read starts from ClearAnchors.
     /// Anchor   all marks of an end live under one transform held by an ARCore anchor, so ARCore's map
     ///          corrections carry them (ARCore: "Working with anchors").
-    /// Position every frame the fused point projected with the camera of now.
+    /// Position every frame the fused point projected with the camera of now, refined locally via sparse grayscale
+    ///          ZNCC (ArPinImageMatcher) with two-frame consistency gating, multi-view oblique references (reader),
+    ///          and expanded-search recovery (controller). Also manages Android flashlight/torch control.
     /// Records  ArRecords: one JSON line per read and a 1 Hz sample of where the marks were drawn, plus
     ///          screenshots on a three-finger tap. ml/tools/ar_records.py measures them.
     /// The display matrix includes the sensor-to-display rotation, crop and texture y flip. MirrorX reverses rows

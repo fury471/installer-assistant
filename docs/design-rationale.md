@@ -6,11 +6,11 @@ The MVP verifies one cable end to end: an AXIS A4020-E reader wired to a reader 
 
 ## Goal and research question
 
-Installers wire field devices to the A1610 and leave. Wiring mistakes surface later, as a reader that never comes online. The Installer Assistant is an Android AR app for **checking finished wiring before the installer leaves**, rather than guiding each step. This angle is less studied than AR guidance, which earlier work showed reduces errors in assembly and maintenance (Tang et al., 2003; Henderson & Feiner, 2011).
+Installers wire field devices to the A1610 and leave. Wiring mistakes surface later, as a reader that never comes online. The Installer Assistant is an Android AR app for **checking finished wiring before the installer leaves**, rather than guiding each step. This angle is less studied than AR guidance: overlaying instructions on the work pieces reduced assembly error rates by 82 % and lowered mental effort compared with a printed manual, monitor, and head-mounted display (Tang et al., 2003), while in vehicle maintenance AR let mechanics locate tasks faster and with less head movement than an LCD manual (Henderson & Feiner, 2011).
 
 **Research question.** Does in-situ AR verification help installers find wiring errors more reliably than the paper checklist and wiring table?
 
-**What the study measures:** planted faults found, time to a verified installation, how often the installer overrides the automation (and whether rightly), SUS and NASA-TLX. [Evaluation hooks](#evaluation-hooks) lists the events the app already logs for this.
+**What the study measures:** planted faults found, time to a verified installation, how often the installer overrides the automation (and whether rightly), SUS (Brooke, 1996) and NASA-TLX (Hart & Staveland, 1988). [Evaluation hooks](#evaluation-hooks) lists the events the app already logs for this.
 
 ## MVP scope
 
@@ -186,10 +186,10 @@ The flow also calls the domain directly: it builds the record, runs the rule che
 | `VerdictCombiner` | `Verification/` | Rules × second opinion × confidence → green / red / amber | Real, tested |
 | `ZoneCheck` | `Verification/` | Is the cable in the module its label names? Words for "move the cable to Reader 1" | Real, tested; needs the reader's survey (none in WoZ) |
 | `BundleCheck` | `Verification/` | Do the wires being checked run back to the scanned label? Words for "the wire on 12V is from another cable" | Real, tested; needs the reader's traces (none in WoZ) |
-| `CableLabel`, `ILabelScanner` | `Labels/` | Parses `IA\|C01\|D1\|A1610.READER2\|A4020E\|CTRL` (the plan and the end); finds the label | Parser real; `QrLabelScanner` stub (ZXing, untested) |
-| `ICameraView` | `AR/` | Camera image, frames for the readers, anchors per terminal, end snapshots | Photos in WoZ; `ArCameraView` webcam stub, AR Foundation next |
-| `IWireReader` | `Detection/` | Colour per terminal with confidence and image position (layer 1); where each wire runs back to (given the scanned label); at the controller also the survey of the other modules | Scripted; `PerceptionWireReader` → Python service (baseline tracer in `tracing.py`) |
-| `ISecondOpinion` | `AI/` | Independent match / mismatch per pin (layer 3) | Scripted; `PerceptionSecondOpinion` → Python service |
+| `CableLabel`, `ILabelScanner` | `Labels/` | Parses `IA\|C01\|D1\|A1610.READER2\|A4020E\|CTRL` (the plan and the end); finds the label | Real (`QrLabelScanner` uses ZXing.Net on a worker thread, single & multi-QR) |
+| `ICameraView` | `AR/` | Camera image, frames for the readers, anchors per terminal, end snapshots | Real (`PhotoCameraView` in WoZ; `ArCameraView` + `ArRig` ARCore on Android, webcam + `PlaneTracker` in Editor) |
+| `IWireReader` | `Detection/` | Colour per terminal with confidence and image position (layer 1); where each wire runs back to (given the scanned label); at the controller also the survey of the other modules | Real (`WozWireReader` in WoZ; `PerceptionWireReader` → Python service `classical-3`) |
+| `ISecondOpinion` | `AI/` | Independent match / mismatch per pin (layer 3) | Real (`WozSecondOpinion` in WoZ; `PerceptionSecondOpinion` → opt-in `/compare` with rules-only fallback) |
 | `IRecordStore`, `SessionLog` | `Records/` | Keeps both ends per cable key; CSV event log | In memory (WoZ); `JsonRecordStore` (live) |
 | `UiKit`, `ArOverlay` | `UI/` | Theme, markers, non-overlapping tags, fix arrows | Real |
 | `InstallerApp`, `Composition` | `App/` | Flow and screens; picks the implementation behind each contract | Real |
@@ -253,7 +253,7 @@ The installer needs to know nothing before starting: the cable label carries the
 | Either end first | The installer starts wherever they are; the second scan pairs the ends by the shared key, in either order. | Fits the installer's real path; no mode to pick, so no mode error (Norman, 2013). |
 | One thing at a time | Each end shows only its own wires, then one question: save, fix, or decide the amber wire. | Working memory holds about four chunks (Cowan, 2001). |
 | Where to go next | After the first end, the app names the other end from the label's plan ("AXIS A1610 · Reader 2 block") and shows what was saved. | Offloads the plan to the device instead of memory (Cowan, 2001). |
-| Verdict where you stand | The check runs at the second end and is drawn on the terminals in hand; the other end is a linked snapshot. | Split attention and spatial contiguity (Chandler & Sweller, 1991); AR instructions lowered mental workload in assembly (Tang et al., 2003). |
+| Verdict where you stand | The check runs at the second end and is drawn on the terminals in hand; the other end is a linked snapshot. | Split attention (Chandler & Sweller, 1991); AR instructions lowered mental workload in assembly (Tang et al., 2003). |
 | One place to fix | Fixes are drawn where the installer stands, with arrows between the terminals or pins there; a walk back happens only when the controller is the one place the fix can be done. | Consistency (Nielsen, 1994); the A1610 defines each pin, and a wrong-pin fault can only be fixed there. |
 | Interruptions are safe | "Finish later" keeps the cable on Home under "Waiting for the other end"; scanning any label resumes. | Resuming a suspended goal needs a cue (Altmann & Trafton, 2002). |
 
@@ -266,7 +266,7 @@ Each screen answers three questions in order: what is wrong, what to do, and why
 | Decision | What the app does | Grounding |
 | --- | --- | --- |
 | Action first | The result sheet's title is the fix ("Swap green and yellow"), not a count of errors. | Narrows the gulf of execution: the next action is stated, not inferred (Norman, 2013). |
-| Fix drawn in place | A curved arrow runs from the wire's pin to its target pin; a swap has two heads. | AR instructions placed on the object reduced errors versus paper (Tang et al., 2003; Henderson & Feiner, 2011). |
+| Fix drawn in place | A curved arrow runs from the wire's pin to its target pin; a swap has two heads. | AR instructions placed on the object reduced assembly errors versus paper (Tang et al., 2003) and sped up task localisation with less head movement than an LCD manual (Henderson & Feiner, 2011). |
 | Names as printed | Pins carry the board's own print and number: "B (pin 4)", "O2 (pin 6)". | Match between system and the real world (Nielsen, 1994). |
 | Lists in board order | Rows follow the terminals' order on screen: left to right on the reader, top to bottom on the block. | Stimulus–response spatial compatibility (Fitts & Seeger, 1953). |
 | Linked snapshot | Tapping a wire opens a crop of the other end with the same wire ringed. | Removes split attention between two ends of a cable that are never in one view (Chandler & Sweller, 1991). |
@@ -277,7 +277,7 @@ Each screen answers three questions in order: what is wrong, what to do, and why
 | Correct pins collapsed | When something is wrong, correct pins share one summary row; problem rows come first. | Directs attention to where the automation needs the human (Lee & See, 2004). |
 | Not colour alone | Status = icon + word + colour (✓ / ✕ / !); green, red and amber kept apart from the blue action colour; wire colours always named in text. | WCAG 2.2 SC 1.4.1 Use of Color; Okabe & Ito (2008). |
 | Text on solid panels | All text over the camera image sits on an opaque light panel: tags, pills and the bottom sheet. | Drawing style and background strongly affect AR text legibility (Gabbard, Swan & Hix, 2006). |
-| Reachable, large targets | Actions sit in a bottom sheet; buttons are 140 px and marker hit areas 128 px on a 1080-px-wide canvas (about 48 dp). | Thumb reach in one-handed and cradled use (Hoober, 2013); 48 × 48 dp minimum target (Android accessibility guidance). |
+| Reachable, large targets | Actions sit in a bottom sheet; buttons are 140 px and marker hit areas 128 px on a 1080-px-wide canvas (about 48 dp). | Most mobile use is one-handed (49 %) or cradled (36 %) (Hoober, 2013); 48 × 48 dp minimum target (Android accessibility guidance). |
 | Honest progress | Bars ease to 90 % over the expected time and finish only when the service answers. | Visibility of system status (Nielsen, 1994), without promising a time the cloud AI may not meet. |
 | Status always visible | End pill ("Controller end · Door 1 reader · end 2 of 2"), instruction pill, cable chip. | Visibility of system status (Nielsen, 1994). |
 
@@ -311,7 +311,7 @@ The MVP rests on nine assumptions about the installation. Each limits what the r
 4. **Ends far apart.** The two ends may be checked at different times: one end is recorded, the other is compared with it.
 5. **Powered controller.** The LED symptoms in the fix cards assume the controller has power; the lent bench has none.
 6. **Starting threshold.** Readings below 0.80 confidence turn amber; the value is set from the accuracy test.
-7. **Wire colours carry no meaning of their own.** Neither Axis manual assigns wire colours: the A4020-E wiring table and the A1610 Reader connector name terminals and pins only. OSDP over RS-485 has no common colour code either; the widespread red/black/green/white scheme covers Wiegand readers with factory pigtails (Allegion knowledge base), and the public description of the SIA Wiegand standard (SIA AC-01-1996.10) does not mention colours. The lent bench itself has orange on +12 V. A colour therefore only tells the wires of one cable apart, and a wiring is correct when both ends agree and the controller end matches the A1610 pin table. A consequence is that a swap among the cable's own wires can be fixed at either end, so the app fixes it where the installer stands. A per-site colour convention could be added later as a setting.
+7. **Wire colours carry no meaning of their own.** Neither Axis manual assigns wire colours: the A4020-E wiring table and the A1610 Reader connector name terminals and pins only. OSDP over RS-485 has no common colour code either; vendor-specific Wiegand pigtail schemes (e.g. red, green, and white in the Allegion knowledge base) are not a standard, and the public description of the SIA Wiegand standard (SIA AC-01-1996.10) does not mention colours. The lent bench itself has orange on +12 V. A colour therefore only tells the wires of one cable apart, and a wiring is correct when both ends agree and the controller end matches the A1610 pin table. A consequence is that a swap among the cable's own wires can be fixed at either end, so the app fixes it where the installer stands. A per-site colour convention could be added later as a setting.
 8. **Modules in one view.** The zone check sees only the modules in the same camera frame as the planned one. A cable on a module outside the frame is reported by the pin check (wires to connect), not as a wrong module.
 9. **Label beside the fan-out.** The label is fixed where the cable's wires leave the cable or bundle (on the bench, a flag label around the loose wires), in the same picture as the terminals, so each wire can be followed back to it. Otherwise the traces are "unknown" and the bundle check stays silent.
 
@@ -340,6 +340,7 @@ The MVP rests on nine assumptions about the installation. Each limits what the r
 - Axis Communications. AXIS A1610 Network Door Controller datasheet. [axis.com](https://www.axis.com/dam/public/81/33/47/datasheet-axis-a1610-network-door-controller-en-US-386201.pdf)
 - Axis Communications. AXIS A4020-E Reader user manual. [help.axis.com](https://help.axis.com/en-us/axis-a4020-e)
 - Bell, B., Feiner, S., & Höllerer, T. (2001). View management for virtual and augmented reality. *Proc. UIST 2001*. ACM. [doi:10.1145/502348.502363](https://doi.org/10.1145/502348.502363)
+- Brooke, J. (1996). SUS: A "quick and dirty" usability scale. In *Usability Evaluation in Industry* (pp. 189–194). Taylor & Francis.
 - Caporali, A., Zanella, R., De Gregorio, D., & Palli, G. (2022a). Ariadne+: Deep learning-based augmented framework for the instance segmentation of wires. *IEEE Transactions on Industrial Informatics*, 18(12), 8607–8617. [doi:10.1109/TII.2022.3154477](https://doi.org/10.1109/TII.2022.3154477)
 - Caporali, A., Galassi, K., Zanella, R., & Palli, G. (2022b). FASTDLO: Fast deformable linear objects instance segmentation. *IEEE Robotics and Automation Letters*, 7(4), 9075–9082. [doi:10.1109/LRA.2022.3189791](https://doi.org/10.1109/LRA.2022.3189791)
 - Chandler, P., & Sweller, J. (1991). Cognitive load theory and the format of instruction. *Cognition and Instruction*, 8(4), 293–332. [doi:10.1207/s1532690xci0804_2](https://doi.org/10.1207/s1532690xci0804_2)
@@ -351,7 +352,7 @@ The MVP rests on nine assumptions about the installation. Each limits what the r
 - Gamma, E., Helm, R., Johnson, R., & Vlissides, J. (1994). *Design Patterns: Elements of Reusable Object-Oriented Software*. Addison-Wesley.
 - Google. Touch target size (Android accessibility help). [support.google.com](https://support.google.com/accessibility/android/answer/7101858)
 - Hart, S. G., & Staveland, L. E. (1988). Development of NASA-TLX (Task Load Index): Results of empirical and theoretical research. *Advances in Psychology*, 52, 139–183. [doi:10.1016/S0166-4115(08)62386-9](<https://doi.org/10.1016/S0166-4115(08)62386-9>)
-- Henderson, S., & Feiner, S. (2011). Exploring the benefits of augmented reality documentation for maintenance and repair. *IEEE Transactions on Visualization and Computer Graphics*, 17(10).
+- Henderson, S., & Feiner, S. (2011). Exploring the benefits of augmented reality documentation for maintenance and repair. *IEEE Transactions on Visualization and Computer Graphics*, 17(10), 1355–1368.
 - Hick, W. E. (1952). On the rate of gain of information. *Quarterly Journal of Experimental Psychology*, 4(1), 11–26. [doi:10.1080/17470215208416600](https://doi.org/10.1080/17470215208416600)
 - Hoober, S. (2013, February 18). How do users really hold mobile devices? *UXmatters*. [uxmatters.com](https://www.uxmatters.com/mt/archives/2013/02/how-do-users-really-hold-mobile-devices.php)
 - Lee, J. D., & See, K. A. (2004). Trust in automation: Designing for appropriate reliance. *Human Factors*, 46(1), 50–80.
@@ -367,7 +368,7 @@ The MVP rests on nine assumptions about the installation. Each limits what the r
 - Shneiderman, B. (2020). Human-centered artificial intelligence: Reliable, safe & trustworthy. *International Journal of Human–Computer Interaction*, 36(6). [doi:10.1080/10447318.2020.1741118](https://doi.org/10.1080/10447318.2020.1741118)
 - Sweller, J. (1988). Cognitive load during problem solving: Effects on learning. *Cognitive Science*, 12(2), 257–285. [doi:10.1207/s15516709cog1202_4](https://doi.org/10.1207/s15516709cog1202_4)
 - Sweller, J., van Merriënboer, J. J. G., & Paas, F. (2019). Cognitive architecture and instructional design: 20 years later. *Educational Psychology Review*, 31, 261–292. [doi:10.1007/s10648-019-09465-5](https://doi.org/10.1007/s10648-019-09465-5)
-- Tang, A., Owen, C., Biocca, F., & Mou, W. (2003). Comparative effectiveness of augmented reality in object assembly. *Proc. CHI 2003*. ACM.
+- Tang, A., Owen, C., Biocca, F., & Mou, W. (2003). Comparative effectiveness of augmented reality in object assembly. *Proc. CHI 2003*, 73–80. ACM. [doi:10.1145/642611.642626](https://doi.org/10.1145/642611.642626)
 - Tong, S., Liu, Z., Zhai, Y., Ma, Y., LeCun, Y., & Xie, S. (2024). Eyes wide shut? Exploring the visual shortcomings of multimodal LLMs. *Proc. CVPR 2024*.
 - W3C (2023). Web Content Accessibility Guidelines (WCAG) 2.2, Success Criterion 1.4.1 Use of Color. [w3.org](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color)
 - Zhang, T. Y., & Suen, C. Y. (1984). A fast parallel algorithm for thinning digital patterns. *Communications of the ACM*, 27(3), 236–239. [doi:10.1145/357994.358023](https://doi.org/10.1145/357994.358023)

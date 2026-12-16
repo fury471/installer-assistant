@@ -1,3 +1,4 @@
+"""Reader protocol implemented by all perception backends."""
 from typing import List, Optional, Protocol
 
 import numpy as np

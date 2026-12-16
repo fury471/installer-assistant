@@ -1,9 +1,9 @@
-"""Rebuild A4020-E's local housing references from four manually annotated EMPTY views.
+"""Rebuild A4020-E's local housing references and paired empty pin windows from four manually annotated EMPTY views.
 
     python -m ml.tools.calibrate_reader_block --session session3 --row R01
 
-Only the all-empty calibration row is used; wired rows remain evaluation data. The housing is translated into
-the existing template's pin coordinates, without fitting a colour model or changing terminal identities.
+Only the all-empty calibration row is used; wired rows remain evaluation data. Writes A4020E_block_*.png,
+A4020E_empty_*.png, and A4020E_block_references.json without fitting a colour model or changing terminal identities.
 """
 import argparse
 import hashlib

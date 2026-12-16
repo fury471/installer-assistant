@@ -1,34 +1,28 @@
 # Package B · AR runtime and device
 
-> **Current bench hardware — 2 Nov 2026 (confirmed by Xiaoxin): AXIS A1610 controller + A4020-E reader.** Keep `A1610.READER1` / `A1610.READER2` label and record IDs. Earlier A1601 bench measurements and the `A1610_A1601.jpg` reference variant retain their original provenance; they are not new A1610 results. Collect a separate batch after the hardware change.
+> **Target hardware:** AXIS A1610 controller + AXIS A4020-E reader (`A1610.READER1` / `A1610.READER2` / `A4020E`). Earlier A1601 bench measurements and the `A1610_A1601.jpg` template variant retain their original provenance as a separate hardware variant.
 
-
-**Goal:** the live camera view: real AR frames for the readers, and markers that stay on the terminals while the phone moves. The app runs on an Android phone from `Scenes/App.unity`.
+**Goal:** The live camera view: real AR frames for the readers, and markers that stay locked to the terminals while the phone moves. The app runs on Android from `Scenes/App.unity` and falls back to a webcam + optical-flow tracker in the Unity Editor.
 
 ## You own
 
-- `Scripts/AR/ArCameraView.cs` (the contract `ICameraView.cs` is shared)
-- `Scenes/App.unity`: the AR session, XR Origin and AR camera, and the build list
+- `Scripts/AR/` (`ArCameraView`, `ArRig`, `AnchorFusion`, `ArPinImageMatcher`, `CameraImageGeometry`, `PlaneTracker`, `ArRecords`, `Editor/ArGeometryChecks`, `Editor/PlaneTrackerChecks`; the contract `ICameraView.cs` is shared)
+- `Scenes/App.unity`: AR session, camera setup, and build list
 - Player settings, XR Plug-in Management, Android builds
 
 ## Get it running (30 minutes)
 
-1. `Scenes/App.unity` → `Installer Assistant` → Mode = Live, Test Label = `IA|C01|D1|A1610.READER1|A4020E`. Start the perception service (see `A-perception.md`, step 1). Play: `ArCameraView` uses the webcam (stage 0), so the whole live flow runs in the Editor.
-2. Build to a phone once with Mode = Wizard of Oz, to check the Android setup. First fix the Player settings left over from the AR template: Company/Product name, **Package name** (`applicationIdentifier` is still `com.unity.template.ar_mobile`; use e.g. `se.lth.mamn60.installerassistant`), portrait only, minimum API level for ARCore.
-3. On the phone the perception service is the laptop: set `perceptionUrl` to the laptop's address (same Wi-Fi) and allow HTTP (Player → Other Settings → Allow downloads over HTTP).
+1. Start the perception service on port `5055` (see `A-perception.md`), open `Scenes/App.unity` (already in **Mode = Live** with `perceptionUrl = http://localhost:5055`), and press Play. In the Editor, `ArCameraView` uses the webcam + `PlaneTracker` optical-flow fallback.
+2. On Android over USB: run `adb reverse tcp:5055 tcp:5055` so the phone reaches the laptop service at `http://localhost:5055`. Over Wi-Fi: set `perceptionUrl` to the laptop's LAN IP and keep **Player → Other Settings → Allow downloads over HTTP** enabled.
 
-## What to build, in order (stage 1)
+## Implemented AR pipeline
 
-The steps are listed at the top of `ArCameraView.cs`, with the AR Foundation 6.5 calls:
-
-1. **Scene:** `ArRig.Create` creates the AR Session, XR Origin, AR camera background and vertical plane detection at runtime on Android. Keep one active rig; no additional scene rig is needed for this implementation.
-2. **Frames:** `ARCameraManager.TryAcquireLatestCpuImage` → asynchronous RGBA32 conversion with `MirrorX` → `CameraFrame` (with acquisition-time intrinsics and pose).
-3. **See-through:** return `SeeThrough = true`; the app then keeps the check screen transparent over the camera feed.
-4. **Anchors:** image point → screen (display matrix) → raycast → world point; project it every frame in `TryGetPosition`. Keys include `module:<id>` (e.g. `module:A1610.READER2`) for the zone check's hints, which sit on a whole module rather than one pin.
-5. **Snapshots:** copy the converted CPU image into a `Texture2D`.
-6. Keep the webcam path for the Editor (or use XR Simulation).
-
-Test it against the Wizard of Oz: the same flow must work, and markers must not drift more than a terminal pitch (about 5 mm) when you step back and forth.
+1. **Runtime AR rig (`ArRig.Create`):** Creates `ARSession`, `XROrigin`, `ARCameraManager`, `ARCameraBackground`, `TrackedPoseDriver`, `ARRaycastManager`, `ARPlaneManager`, `ARPointCloudManager`, and `ARAnchorManager` around `Camera.main` on Android (`SeeThrough = true`).
+2. **Async CPU frames:** `ARCameraManager.TryAcquireLatestCpuImage` → async RGBA32 conversion (`MirrorX`) → `CameraFrame` stamped with acquisition-time intrinsics and camera pose.
+3. **Anchors & fusion (`CameraImageGeometry`, `AnchorFusion`, `ArRig`):** Casts rays from CPU-image intrinsics + display quarter-turn, estimates initial depth from physical pin spacing (5.0 mm controller, 5.8 mm reader), triangulates pins across periodic background re-reads (`KeepMarksAligned`), and holds each end under one `ARAnchor`.
+4. **Local visual tracking & recovery (`ArPinImageMatcher`):** Refines and recovers pin rows between re-reads using sparse grayscale ZNCC template matching, two-frame consistency gating, multi-view oblique references (reader), and coarse-to-fine expanded recovery (controller). See `docs/ar-overlay-optimization.md`.
+5. **Torch, snapshots & logs:** Android flashlight toggle, frame-to-`Texture2D` snapshots for linked end references, and optional JSONL geometry logs + three-finger screenshot capture (`ArRecords.cs`).
+6. **Editor webcam fallback (`PlaneTracker.cs`):** Shi-Tomasi corners + pyramidal Lucas-Kanade optical flow + RANSAC affine tracking between webcam frames.
 
 ## State on 14 Nov 2026 (Yu, covering B)
 

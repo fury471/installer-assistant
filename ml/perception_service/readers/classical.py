@@ -6,10 +6,11 @@
   2. patches.py: the frame warped into the template's view; a window per pin where its wire leaves, in the same
      canonical shape for every device, and the same window from the device's empty reference photo.
      A block that does not look like its own block in that photo (a far, soft or badly lit frame) is not read at
-     all: its highlights would be read as wires (TRUST_MIN above).
+     all: its highlights would be read as wires (TRUST_MIN below).
   3. pin_reader.py: one general reader for every device says no wire / red / black / green / yellow, with a
      temperature-scaled confidence (ml/eval/train_pins.py): wire or not from how the window differs from the empty
-     reference, the colour from the wire's own pixels. If ml/models/pins.joblib is missing, the old baseline
+     reference, the colour from the wire's own pixels (with optional A4020-E presence override in
+     ml/models/reader_presence.joblib). If ml/models/pins.joblib is missing, the old baseline
      (grey-world white balance, nearest CIELAB reference colour at the pin; colour.py) is used and a warning printed.
   4. Bundle check: tracing.py follows each wire back to the scanned label: "this_cable", "other_cable" or "unknown".
 """
@@ -64,7 +65,7 @@ class ClassicalReader:
     def __init__(self):
         self.templates = {"A1610": Template.load("A1610"), "A4020E": Template.load("A4020E")}
         self._last = None              # (frame, device, result): search once per frame, not once per module
-        self._patches = None           # (frame, device, {module: patches}): cut once per frame as well
+        self._patches = None           # (frame, device, windows, variant_template, presence): cut once per frame
         self.sharp_min = {n: float(json.loads((TEMPLATES / (n + ".json")).read_text(encoding="utf-8")).get("sharp_min", 0))
                           for n in self.templates}
         self.pin_reader = PinReader() if PinReader.available() else None
@@ -163,7 +164,7 @@ class ClassicalReader:
         return items
 
     def compare(self, req: CompareRequest, device: Optional[np.ndarray], controller: Optional[np.ndarray]) -> List[str]:
-        # The second opinion is a separate model (a VLM call), not this reader: see the plan doc.
+        # Fallback only: app.py routes /compare for classical-3 to second_opinion.py when configured.
         return ["unknown"] * req.pin_count
 
 

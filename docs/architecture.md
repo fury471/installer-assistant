@@ -1,9 +1,8 @@
 # Architecture
 
-> **Current bench hardware — 2 Nov 2026 (confirmed by Xiaoxin): AXIS A1610 controller + A4020-E reader.** Keep `A1610.READER1` / `A1610.READER2` label and record IDs. Earlier A1601 bench measurements and the `A1610_A1601.jpg` reference variant retain their original provenance; they are not new A1610 results. Collect a separate batch after the hardware change.
+> **Target hardware:** AXIS A1610 Network Door Controller (`A1610.READER1` / `A1610.READER2`) + AXIS A4020-E Reader (`A4020E`). Earlier AXIS A1601 bench captures and the `A1610_A1601.jpg` template variant retain their original provenance as a separate hardware variant.
 
-
-One app, two modes. The app (`Scripts/App`) never touches the camera, the perception models or the file system directly. It talks to five contracts, and `App/Composition.cs` decides at start-up which implementation stands behind each one.
+One app, two modes. The app (`Scripts/App`) never touches the camera, perception models, or file system directly. It talks to five contracts, and `App/Composition.cs` selects the implementation behind each contract at start-up.
 
 ```
                     ┌──────────── InstallerApp (C) ────────────┐
@@ -26,8 +25,8 @@ Under the contracts sits the shared domain, plain C# with no Unity types: `Verif
 
 `InstallerApp.mode` on the `Installer Assistant` object in `Scenes/App.unity`:
 
-- **Wizard of Oz**: needs a `WizardOfOzRig` on the same object (it is there). Photos from a `DemoLayout`, scripted readings, operator keys. If the rig is missing the app logs an error and runs live.
-- **Live**: `ArCameraView` (added automatically if the scene has none), QR decoding, the perception service at `perceptionUrl`, records in `persistentDataPath/recordsFile`. `testLabel` makes the scanner "find" a label, so the live flow can be tried before QR decoding works.
+- **Wizard of Oz:** Requires a `WizardOfOzRig` component on the same GameObject (present in `Blueprint_Demo.unity` and `App.unity`). Uses bench photos from a `DemoLayout`, scripted readings, and keyboard operator keys. If the rig is missing, the app logs an error and falls back to Live mode.
+- **Live** *(default in `App.unity`)*: Uses `ArCameraView` (AR Foundation/ARCore via `ArRig` on Android, or webcam + optical-flow `PlaneTracker` in the Unity Editor), worker-thread multi-QR decoding (`QrLabelScanner` with ZXing.Net), the Python perception service at `perceptionUrl` (`http://localhost:5055` in `App.unity`, `http://localhost:8000` code default), opt-in `/compare` second opinion (rules-only fallback when unconfigured), and `JsonRecordStore` (`persistentDataPath/recordsFile`). Setting `testLabel` overrides QR decoding for quick testing without a printed label.
 
 The `App` folder does not reference the `WizardOfOz` folder: the rig plugs in through `IServiceSource`. Deleting `Scripts/WizardOfOz` would still compile.
 
@@ -58,8 +57,9 @@ These hold for the MVP and are explained, with sources, in `docs/design-rational
 
 Readers return positions as `ImagePoint`s normalised to the frame they read (x right, y down, 0–1). The app hands each one to the view with `Anchor(key, point, frame)` and asks every frame `TryGetPosition(key)`. Keys come from `CameraKeys`: `label`, `terminal:<i>` (device end), `pin:<n>` (controller), `module:<id>` (a whole module, e.g. `module:A1610.READER2`, for the zone check's hints).
 
-- Photo: the frame *is* the photo, so a position maps straight onto it.
-- Live (stage 1): the view turns the point into a world anchor (raycast), and projects it back every frame, so markers stay on the terminals while the phone moves.
+- **Photo (Wizard of Oz):** The frame *is* the photo, so a normalised point maps straight onto it.
+- **Live (Android ARCore):** `ArRig` converts each normalised image point into a ray using the CPU image's intrinsics and display quarter-turn (`CameraImageGeometry`), estimates depth from the physical pin spacing, triangulates across periodic background re-reads (`AnchorFusion`), holds the row under one `ARAnchor`, and refines local placement with grayscale template matching (`ArPinImageMatcher`).
+- **Live (Editor webcam):** `PlaneTracker` tracks Shi-Tomasi corners with pyramidal Lucas-Kanade optical flow between frames while periodic background re-reads remove drift.
 
 Markers without a known position are hidden, never guessed. Tags are laid out in screen space by `UI/ArOverlay.cs` (`TagLayout`) so they never overlap or leave the free area.
 

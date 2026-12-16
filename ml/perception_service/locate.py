@@ -16,15 +16,17 @@ Two stages:
     block in the reference photo is not read at all (Located.block_agreement, readers/classical.py: TRUST_MIN).
     The A4020-E uses calibrated empty views of its rigid housing above the openings. Its old narrow strip around
     the openings followed wires/highlights instead of the housing; a single old view also differed with angle.
-    These local references affect only placement, not the empty reference used by the wire/colour model.
+    Each housing view is paired with packed empty wire references (wire_references in A4020E.json), and locate()
+    records the winning view index in Located.reference_indices for housing-mode pin readers.
 Stage 1 pairs features with one of two matchers, chosen per template ("matcher" in its JSON):
   "orb"        ORB + ratio test, fast; enough for the A1610 board, whose printed surface stays mostly visible.
   "lightglue"  learned DISK features (Tyszkiewicz et al., 2020) paired by LightGlue (Lindenberger et al., 2023),
                run from an ONNX export (LightGlue-ONNX, Apache-2.0). For the A4020-E: the flag label hides most of
                the reader and its busy QR code draws ORB's attention, so ORB found it on 5 of 24 photos and
-               LightGlue on 23 of 24, flash included. Slower (~0.7 s per frame on a laptop CPU), so only where needed.
+               LightGlue on 23 of 24, flash included. Slower (~1.8 s per frame on a laptop CPU at 384 x 512; see
+               LIGHTGLUE_SIZE below), so used only where needed.
                The model is not in Git: python ml/tools/get_models.py downloads it to ml/models/.
-The second matcher is tried when the first finds less than the template's min_inliers: which one wins depends on the
+The second matcher is tried when the first finds fewer than the template's min_inliers: which one wins depends on the
 photo (on 2 Nov the phone's A4020-E frames gave LightGlue 95 pairs but only 10 that agreed, and ORB 121 pairs with 80
 that agreed - "not found" against a good homography). Trying it costs nothing when the first matcher works.
 Nothing here knows the wiring: it only says where the pins are.
@@ -41,7 +43,7 @@ import numpy as np
 from .colour import srgb_to_lab
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
-MODELS = Path(__file__).resolve().parents[1] / "models"          # ml/models, not in Git
+MODELS = Path(__file__).resolve().parents[1] / "models"          # ml/models; ONNX weights are not in Git
 LIGHTGLUE_MODEL = MODELS / "disk_lightglue_pipeline.onnx"
 # width, height of the picture pair LightGlue sees; multiples of 16 (the extractor halves the picture four times).
 # Measured 14 Nov on the 24 session-1 reader photos (1920 px) and 28 live reader frames, same machine:
@@ -370,7 +372,7 @@ def _block_plane(template: Template, small: np.ndarray, H: np.ndarray) -> Option
     no rotation. Close up or from the side that shift is several pins (14 Nov: every pin two terminals low at
     15 cm), more than the old search of 45 px allowed, and in grey the pins repeat, so the match slipped by whole
     pins. Here the column of blocks is matched in colour (CIELAB), where the change of housing colour between
-    blocks is a landmark that does not repeat, at several scales, and only with the part of the column that is
+    blocks is a landmark that does not repeat, at the scale estimated from pin-row periodicity, and only with the part of the column that is
     inside the frame (a close-up cuts the column off; black outside the frame is not a block)."""
     th, tw = template.gray.shape[:2]
     inv = np.linalg.inv(H)

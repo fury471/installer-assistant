@@ -5,7 +5,7 @@ The list is also the answer key: it says which module and which pin each colour 
 The cable's label always says READER1; shots "on READER2" test the zone check (keep Reader 1 in the photo too).
 Shots marked "+ other cable" test the bundle check: a wire from a second, labelled cable (label C02) sits on a free pin
 of the same module. It has the same colour as one of this cable's wires, because only then is colour no help.
-Run from the repository root:  python ml\tools\random_wirings.py
+Run from the repository root:  python ml/tools/random_wirings.py
 """
 import random
 

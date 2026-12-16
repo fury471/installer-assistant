@@ -1,4 +1,8 @@
-"""Train only Reader presence; the shared controller/colour model is never replaced."""
+"""Train only the A4020-E ReaderPresence model; the shared controller/colour model is never replaced.
+
+Reads data/reader-v3/samples.pkl, session1 patches, and A4020E_block_references.json, and writes
+data/reader-v3/candidate.joblib (promoted manually to ml/models/reader_presence.joblib after validation).
+"""
 import sys,json,pickle,csv,hashlib
 from pathlib import Path
 import numpy as np,cv2,joblib
