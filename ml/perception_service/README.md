@@ -1,7 +1,6 @@
-# Perception service – JSON contract
+# Perception Service — HTTP/JSON Contract
 
-> **Current bench hardware — 2 Nov 2026 (confirmed by Xiaoxin): AXIS A1610 controller + A4020-E reader.** Keep `A1610.READER1` / `A1610.READER2` label and record IDs. Earlier A1601 bench measurements and the `A1610_A1601.jpg` reference variant retain their original provenance; they are not new A1610 results. Collect a separate batch after the hardware change.
-
+> **Target hardware:** AXIS A1610 controller + AXIS A4020-E reader (`A1610.READER1` / `A1610.READER2` / `A4020E`). Earlier A1601 captures and the `A1610_A1601.jpg` template variant retain their original provenance as a separate hardware variant.
 
 Mirrors `unity/InstallerAssistant/Assets/_Project/Scripts/Detection/PerceptionClient.cs` and `schemas.py`. Change all three together.
 
@@ -12,7 +11,7 @@ An image is `{"width", "height", "format": "jpeg", "data_b64", "intrinsics": [fx
 
 ## GET /health
 
-`{"status": "ok", "model": "classical-1"}` (or `dummy-correct` when started with `IA_READER=dummy`)
+`{"status": "ok", "model": "classical-3"}` (or `dummy-correct` when started with `IA_READER=dummy`)
 
 ## POST /read
 
@@ -41,7 +40,7 @@ An image is `{"width", "height", "format": "jpeg", "data_b64", "intrinsics": [fx
     {"module": "A1610.READER2", "located": true, "items": [{"colour": -1, "confidence": 0.9, "x": 0.41, "y": 0.62, "found": true}, "..."]},
     {"module": "A1610.DOOR1", "located": false, "items": ["..."]}
   ],
-  "model": "classical-1",
+  "model": "classical-3",
   "error": ""
 }
 ```
@@ -69,14 +68,17 @@ An image is `{"width", "height", "format": "jpeg", "data_b64", "intrinsics": [fx
 
 One opinion per pin of `controller_module` (index = pin − 1): does the wire on this pin match what the pairing rule and the device end say? `unknown` makes the app ask the installer. This call must not use `/read`'s answer: it is the independent second opinion (layer 3).
 
-## Models (not in Git)
+When `IA_READER=classical` (`classical-3`), `/compare` delegates to `second_opinion.py` (Bailian OpenAI-compatible `qwen3.8-flash`, scoped to `A4020E` vs `A1610.READER1` / `A1610.READER2`) when `IA_BAILIAN_KEY_CSV` points to a local credentials CSV. When `IA_BAILIAN_KEY_CSV` is unset, `/compare` returns `"opinions": []` with `"error": "second_opinion_not_configured"` so the Unity app falls back cleanly to rules-only verdicts.
 
-The service needs two kinds of model files in `ml/models/`:
+## Models
+
+The service uses model files in `ml/models/`:
 
 | File | What | How to get it |
 | --- | --- | --- |
-| `disk_lightglue_pipeline.onnx` | DISK + LightGlue, finds the A4020-E reader (`locate.py`) | `python ml/tools/get_models.py` |
-| `pins.joblib` | The general wire reader: no wire / colour per pin, for every device (`pin_reader.py`): wire or not from how each pin window differs from the device's empty reference photo, the colour from the wire's pixels | **In Git** (small): comes with `git pull`. Retrained by package A with `python -m ml.eval.build_patches --session session1`, then `python -m ml.eval.train_pins --sessions session1` (needs the annotated photos). A new device needs no retraining: a template JSON (`pin_spacing`, `wire_direction`, pins) and a reference photo with every pin empty |
+| `disk_lightglue_pipeline.onnx` | DISK + LightGlue, locates the A4020-E reader and acts as A1610 fallback (`locate.py`) | **Not in Git** (50 MB): `python ml/tools/get_models.py` (SHA-256 verified) |
+| `pins.joblib` | General two-stage ExtraTrees wire reader (`pin_reader.py`): wire presence via empty-reference change detection + wire colour with temperature scaling | **In Git** (`git pull`). Retrained via `build_patches` + `train_pins` |
+| `reader_presence.joblib` | Optional A4020-E presence-only ExtraTrees classifier overriding wire/no-wire decisions at the reader end | **In Git** (`git pull`). Retrained via `prepare_reader_presence` + `train_reader_presence` |
 
 The LightGlue model (50 MB) stays out of Git and is downloaded with its checksum checked. The pin readers are
 shared through Git so everyone debugs with the same model; they load only with the scikit-learn version pinned in

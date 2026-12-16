@@ -1,4 +1,8 @@
-"""Independent Bailian comparison of the two photographed OSDP terminal rows."""
+"""Independent Bailian VLM comparison of the two photographed OSDP terminal rows (A4020E vs A1610.READER1/2).
+
+Opt-in via IA_BAILIAN_KEY_CSV (calls qwen3.8-flash over Bailian's OpenAI-compatible API).
+Returns second_opinion_not_configured when unconfigured (rules-only fallback), or "unknown" per pin on failure.
+"""
 
 from base64 import b64encode
 import csv

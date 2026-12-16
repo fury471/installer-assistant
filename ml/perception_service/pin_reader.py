@@ -15,7 +15,8 @@ and next to it the same window from the device's reference photo, where every pi
      gains on the unchanged pixels).
 
 The answer's confidence is temperature-scaled (Guo et al., 2017), fitted on predictions for wiring rows the model
-was not trained on, so that 0.8 means about 80 % right. The model is ml/models/pins.joblib (shared through Git).
+was not trained on, so that 0.8 means about 80 % right. The shared model is ml/models/pins.joblib (tracked in Git),
+with an optional A4020-E presence override in ml/models/reader_presence.joblib (ReaderPresence).
 A new device needs data, not training: its template JSON with a reference photo of the empty device.
 """
 from pathlib import Path
@@ -246,7 +247,8 @@ class PinReader:
 
     def read(self, windows: List[np.ndarray], references: List[np.ndarray], aligned: bool = False,
              anchored: bool = False, presence: Optional[np.ndarray] = None) -> List[Tuple[int, float]]:
-        """windows: canonical pin windows; references: the same windows of the empty device, cut with SLACK px more."""
+        """Classify canonical pin windows against SLACK-padded empty references.
+        aligned/anchored enable A4020-E housing-aligned/anchored features; presence optionally overrides wire probability."""
         if not windows:
             return []
         F = [window_features(w, r, aligned=aligned, anchored=anchored) for w, r in zip(windows, references)]

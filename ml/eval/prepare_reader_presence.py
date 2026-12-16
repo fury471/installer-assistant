@@ -1,4 +1,8 @@
-"""Prepare frozen v2 camera crops for the Reader presence regression."""
+"""Prepare frozen v2 camera crops for A4020-E reader-presence training and regression.
+
+Reads data/live/2026-11-15-ar and data/annotations/session3, and writes data/reader-v3/samples.pkl
+plus review contact sheets.
+"""
 import sys, json, hashlib, pickle
 from pathlib import Path
 import numpy as np

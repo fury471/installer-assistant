@@ -1,5 +1,8 @@
 """Figures for the report: the pin reader's refinement and the pin finder, drawn from the data, never typed in.
 
+Note: ablation, confusion, confidence, examples, and importance figures document the session-1 per-device
+refinement history (M3 step 2), not the later two-stage general PinReader (pins.joblib) or ReaderPresence.
+
     python -m ml.eval.report_figures                      (all figures)
     python -m ml.eval.report_figures --only ablation confusion
     python -m ml.eval.report_figures --fresh              (recompute the cached parts)

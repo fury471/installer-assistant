@@ -1,3 +1,4 @@
+"""Unit tests for evaluation metrics and the classical colour baseline."""
 import numpy as np
 
 from ml.eval import metrics

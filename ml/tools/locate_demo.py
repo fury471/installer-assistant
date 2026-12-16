@@ -4,7 +4,7 @@
 
 Works for board photos (_ctrl_) and reader photos (_rdr_). Writes two pictures to data\\locate_demo\\:
   *_matches.jpg   template (left) and photo (right); green lines = feature pairs RANSAC kept, red = thrown out
-  *_pins.jpg      the pins: yellow = stage 1 (board only), green = after stage 2 (each block found again);
+  *_pins.jpg      the pins: yellow = stage 1 (whole device), green = after stage 2 (A1610 block refinement);
                   pink rings = your annotation, if the photo has one
 """
 import json

@@ -8,14 +8,12 @@ using UnityEngine;
 namespace InstallerAssistant.Labels
 {
     /// <summary>
-    /// Finds and decodes the cable label's QR code in a camera frame. Owner: package A (Perception and AI).
+    /// Finds and decodes cable-label QR codes in a camera frame. Owner: package A (Perception and AI).
     ///
-    /// Decoding uses ZXing.Net when it is in the project:
-    ///   1. Download ZXing.Net (Apache 2.0) and copy zxing.unity.dll (or the netstandard2.0 zxing.dll) into
-    ///      Assets/_Project/ThirdParty/ZXing/.
-    ///   2. Player Settings → Other Settings → Scripting Define Symbols: add ZXING_NET.
-    /// Without it, the scanner finds nothing, except a test payload set in DebugPayload (handy for trying the
-    /// live flow before decoding works). The label format is described in CableLabel.
+    /// Uses ZXing.Net (Assets/_Project/ThirdParty/ZXing/zxing.dll, compiled under ZXING_NET) on a worker thread:
+    /// runs DecodeMultiple with single-QR Decode fallback and returns LabelScan.Choices when two or more distinct
+    /// valid project labels appear in one frame. Set DebugPayload to bypass camera decoding during testing.
+    /// Label format is defined in CableLabel.
     /// </summary>
     public sealed class QrLabelScanner : ILabelScanner
     {

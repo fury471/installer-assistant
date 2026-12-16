@@ -77,8 +77,8 @@ _REFERENCES: Dict[tuple, Dict[str, List[np.ndarray]]] = {}
 
 
 def reference_patches(template: Template, margin: int, reference_index: int = 0) -> Dict[str, List[np.ndarray]]:
-    """module -> the same windows cut from the template's photo (all pins empty), cached. Pass the board variant
-    that locate() found (template.variant_named(located.variant)) so the windows come from the right revision."""
+    """module -> empty-pin windows cut from the template photo (reference_index=0) or calibrated packed wire_references
+    (reference_index>=1), cached. Pass the selected board variant (e.g. from closest_variant() or variant_named())."""
     key = (template.name, template.variant, margin, reference_index)
     if key not in _REFERENCES:
         if reference_index:

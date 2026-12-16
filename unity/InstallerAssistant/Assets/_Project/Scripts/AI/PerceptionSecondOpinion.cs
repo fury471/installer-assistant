@@ -9,7 +9,8 @@ namespace InstallerAssistant.AI
     /// <summary>
     /// Layer 3 in live mode: the perception service's /compare call (a separate model call on both frames and the
     /// pairing rule; it never gets layer 1's reading). Owner: package A.
-    /// If the service fails, every pin is "unknown", so the app shows amber and asks the installer to look.
+    /// If the service returns second_opinion_not_configured, yields an empty array so the app falls back to
+    /// rules-only verdicts; on other failures, every pin is "unknown" so the app shows amber and asks the installer.
     /// </summary>
     public sealed class PerceptionSecondOpinion : ISecondOpinion
     {

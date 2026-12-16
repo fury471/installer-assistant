@@ -712,7 +712,7 @@ namespace InstallerAssistant.App
         /// <summary>
         /// The frame to read: with a live camera the sharpest of a short burst (FrameQuality), because the frame of
         /// the moment the installer tapped is often smeared by the tap itself. Other views (the Wizard of Oz's
-        /// photos) give their frame at once, as before.
+        /// photos) give their frame at once.
         /// </summary>
         IEnumerator SharpFrame(Action<CameraFrame> got)
         {
@@ -2263,7 +2263,7 @@ namespace InstallerAssistant.App
             return outList;
         }
 
-        // ------------------------------------------------------------------ snapshot panel (linked views)
+        // ------------------------------------------------------------------ snapshot crop helpers
 
         static UnityEngine.Rect CropRect(Vector2[] pts, Texture2D tex)
         {
@@ -2287,6 +2287,8 @@ namespace InstallerAssistant.App
             foreach (var p in r.Pairs) if (pins != null && p.ControllerPin - 1 < pins.Length) list.Add(pins[p.ControllerPin - 1]);
             return list.Count > 0 ? list.ToArray() : pins;
         }
+
+        // ------------------------------------------------------------------ torch and per-frame overlay updates
 
         void SuspendTorch()
         {

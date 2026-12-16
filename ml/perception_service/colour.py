@@ -1,14 +1,13 @@
 """Classical colour baseline: grey-world white balance, then the nearest reference colour in CIELAB.
 
 This is the transparent baseline the learned/VLM readers are compared against (report: evaluation).
-References: Buchsbaum (1980) grey-world assumption; CIE 1976 L*a*b*; Sharma et al. (2005) for CIEDE2000.
+References: Buchsbaum (1980) grey-world assumption; CIE 1976 L*a*b* (Euclidean CIE76 distance).
 """
 from typing import Dict, Tuple
 
 import numpy as np
 
-# Typical insulation colours in sRGB. Re-fit these on the bench photos (eval/fit_references.py, TODO) before
-# reporting numbers: lighting and cable brands shift them.
+# Fixed fallback sRGB insulation colours for the classical baseline (superseded by PinReader in pin_reader.py).
 REFERENCE_RGB: Dict[int, Tuple[int, int, int]] = {
     0: (200, 30, 35),     # Red
     1: (25, 25, 28),      # Black

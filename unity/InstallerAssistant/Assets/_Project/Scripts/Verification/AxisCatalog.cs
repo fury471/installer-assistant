@@ -208,13 +208,14 @@ namespace InstallerAssistant.Verification
             return -1;
         }
 
-        /// <summary>Device terminal paired with this pin, or null if the pin must stay empty.</summary>
+        /// <summary>Device terminal spec by id ("+", "−", "A", "B"), or null.</summary>
         public TerminalSpec Terminal(string id)
         {
             int i = TerminalIndex(id);
             return i < 0 ? null : DeviceTerminals[i];
         }
 
+        /// <summary>Device terminal paired with this pin, or null if the pin must stay empty.</summary>
         public string TerminalFor(int pin)
         {
             foreach (var p in Pairs) if (p.ControllerPin == pin) return p.DeviceTerminal;

@@ -7,8 +7,8 @@ namespace InstallerAssistant.App
     /// frame that happened to be there when the installer tapped (package C). On 14 Nov, 13 of 17 reads were
     /// refused by the service as blurred: the phone was still moving when the single frame was taken.
     /// The measure is the variance of the Laplacian (a standard focus measure; Pertuz et al., 2013), the same the
-    /// service uses, on every fourth pixel of the middle of the frame. Only frames can be compared that show the
-    /// same scene, which a burst of half a second does. Plain C#, no Unity types.
+    /// service uses, on every fourth pixel of the middle of the frame. Only frames showing the same scene are
+    /// comparable, which a half-second burst provides. Plain C#, no Unity types.
     /// </summary>
     public static class FrameQuality
     {

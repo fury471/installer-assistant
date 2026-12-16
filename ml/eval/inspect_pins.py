@@ -1,9 +1,9 @@
-"""Look inside the trained pin reader: what it is, what it looks at, how sure it is, and where it goes wrong.
+"""Legacy inspection script for pre-Nov-2026 per-device pin readers (pins_<template>.joblib).
 
     python -m ml.eval.inspect_pins --template A1610
 
-Writes figures to ml/runs/inspect_<template>/ and prints the model's facts. The quality figures use the same
-row-wise cross-validation as train_pins (predictions for rows the model was not trained on).
+Superseded by the general two-stage PinReader in ml/eval/train_pins.py (summary in ml/runs/train_pins.json).
+Writes figures to ml/runs/inspect_<template>/ using row-wise cross-validation when pins_<template>.joblib exists.
 """
 import argparse
 import csv

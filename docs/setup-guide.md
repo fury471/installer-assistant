@@ -58,19 +58,22 @@ Everyone needs a GitHub account. Students can get the free GitHub Student Develo
 
 ## Step 3 – Check that it works
 
-1. **The app in the Editor.** Open `Assets/_Project/Scenes/App.unity`. In the Game view, choose a portrait resolution of 1080 × 2340 (add it with "+" if needed). Press Play and click the Game view once. Home shows "Scan a cable"; press it and follow the check at the reader end. The operator keys (`R`, `1`, `2`, `S`, `3`, `4`, `K`, `H`) are in `docs/blueprint-demo.md`.
-2. **The fixture.** Open `Assets/_Project/Scenes/Blueprint_Demo.unity` and press Play: the same app in Wizard-of-Oz mode.
-3. **The domain tests**, from the repository root:
-   ```
+1. **The app in the Editor (Wizard of Oz).** Open `Assets/_Project/Scenes/Blueprint_Demo.unity` (or open `App.unity` and set **Mode = Wizard of Oz** on `Installer Assistant` without saving). In the Game view, choose portrait `1080 × 2340` (add it with `+` if needed), press Play, and click the Game view once. Home shows **Scan a cable**; press it and step through the check. The operator keys (`R`, `1`, `2`, `S`, `3`, `4`, `K`, `H`) are listed in `docs/blueprint-demo.md`.
+2. **The domain tests**, from the repository root:
+   ```powershell
    dotnet run --project tools/domain-tests
    ```
-   The last line must be `ALL PASSED`.
-4. **The perception tests**, from the repository root:
-   ```
+   The last line must be `ALL PASSED` (101 assertions).
+3. **The perception tests**, from the repository root:
+   ```powershell
    python -m pip install -r ml/requirements.txt
    python -m pytest ml/tests
    ```
-5. **Live mode (optional, needs a webcam).** Start the service with `python -m uvicorn ml.perception_service.app:app --host 0.0.0.0 --port 8000`. In `App.unity`, select `Installer Assistant`, set Mode = Live and Test Label = `IA|C01|D1|A1610.READER1|A4020E`, and press Play. Don't save the scene afterwards unless it is yours (B owns `App.unity`).
+4. **Live mode in the Editor (optional, needs a webcam).** Start the service on port `5055` (matching `App.unity`'s default `perceptionUrl`):
+   ```powershell
+   python -m uvicorn ml.perception_service.app:app --host 0.0.0.0 --port 5055
+   ```
+   Open `Assets/_Project/Scenes/App.unity` (already set to **Mode = Live**) and press Play. To test without a printed QR label, temporarily set **Test Label** to `IA|C01|D1|A1610.READER1|A4020E` (do not save `App.unity` unless you own Package B).
 
 Then read your package page in `docs/packages/`.
 
@@ -121,8 +124,12 @@ Unity scenes (`.unity`) and prefabs (`.prefab`) are long text files that Git can
 1. File → Build Profiles → Android. Under Run Device, click Refresh and pick your phone.
 2. Check the scene list: `Assets/_Project/Scenes/App.unity` is first and ticked.
 3. Click Build And Run. Save the `.apk` in a `Builds` folder inside the Unity project; Git ignores it.
-4. The app starts in Wizard-of-Oz mode: Home with "Scan a cable", then the check on the bench photos. Tap through it once.
-5. For live mode on the phone: the perception service runs on a laptop on the same Wi-Fi. Set `perceptionUrl` to the laptop's address (e.g. `http://192.168.1.20:8000`), not `localhost`, and allow plain HTTP (Player → Other Settings → Allow downloads over HTTP).
+4. `App.unity` starts in **Live** mode (`perceptionUrl = http://localhost:5055`). Over USB, forward the port from the phone to your laptop:
+   ```powershell
+   adb reverse tcp:5055 tcp:5055
+   python -m uvicorn ml.perception_service.app:app --host 0.0.0.0 --port 5055
+   ```
+5. Over Wi-Fi (without USB): set `perceptionUrl` on `Installer Assistant` to the laptop's LAN IP (e.g. `http://192.168.1.20:5055`) and ensure plain HTTP is allowed (**Player → Other Settings → Allow downloads over HTTP**). To build a standalone offline demo instead, switch **Mode = Wizard of Oz** before building.
 
 Share test builds by uploading the `.apk` to the shared drive, not to Git.
 
@@ -160,7 +167,11 @@ installer-assistant/                 the Git repository
 ├── README.md                        Unity version, how to open, who owns what, rules
 ├── docs/                            architecture, package pages, this guide, Wizard-of-Oz guide
 ├── ml/                              perception service, evaluation, tests (package A)
-├── tools/domain-tests/              unit tests of the wiring rules and verdicts
+├── tools/
+│   ├── domain-tests/                unit tests of the wiring rules and verdicts (101 assertions)
+│   ├── ar-checks/                   guide for Unity batch AR geometry & tracker checks
+│   ├── reader-flow-checks/          guide for Unity UI & QR flow checks
+│   └── labels/                      QR flag label PDF generator (`make_flags_v2.py`)
 ├── data/                            NOT in Git: only a README with the shared-drive link
 └── unity/InstallerAssistant/        open THIS folder in Unity Hub
     ├── Assets/

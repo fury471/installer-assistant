@@ -19,6 +19,10 @@ using UnityEngine.UI;
 
 namespace InstallerAssistant.App.Editor
 {
+    /// <summary>
+    /// Unity Editor batch entry points for UI/QR flow checks and Android builds (see tools/reader-flow-checks/README.md):
+    /// Run (Play Mode flow harness), RunImageChecks (direct JPEG/orientation checks), and BuildAndroid.
+    /// </summary>
     [InitializeOnLoad]
     public static class ReaderFlowCheckBatch
     {
